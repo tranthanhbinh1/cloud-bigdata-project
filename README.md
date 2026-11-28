@@ -1,8 +1,9 @@
 # Group Project: Group 7:
-Member: - Phạm Quang Dương - 2540048
-	- Nguyễn Như Duy - 2540044
-	- Đào Quý Tùng - 2540109
-	- Trần Ngọc Thanh Bình - 2540037
+Member: 
+- Phạm Quang Dương - 2540048
+- Nguyễn Như Duy - 2540044
+- Đào Quý Tùng - 2540109
+- Trần Ngọc Thanh Bình - 2540037
 
 # Compression in Spark over HDFS — 2-node Dockerized study
 
