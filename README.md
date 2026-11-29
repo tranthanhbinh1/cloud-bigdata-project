@@ -1,4 +1,4 @@
-# Group Project: Group 7:
+# Group Project: Group 7
 Member: 
 - Phạm Quang Dương - 2540048
 - Nguyễn Như Duy - 2540044
