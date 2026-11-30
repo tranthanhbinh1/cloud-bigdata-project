@@ -1,0 +1,670 @@
+<title>Spark Compression Defense Drill</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout: one examiner's card at a time on a quiet ground, with a scoreboard above and the full question bank one tab away. */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --sunk: #e9edf3;
+  --fg: #12161d;
+  --muted: #586273;
+  --line: #d5dbe4;
+  --accent: #256abf;
+  --accent-soft: #dde9f8;
+  --accent-fg: #ffffff;
+  --good: #1a8a5f;
+  --good-soft: #dcf2e8;
+  --warn: #b77a00;
+  --warn-soft: #fbeecd;
+  --bad: #c2462b;
+  --bad-soft: #f9e0d9;
+  --t-scope: #6250d6; --t-infra: #2a78d6; --t-work: #008300; --t-method: #52514e;
+  --t-codec: #eda100; --t-store: #1baf7a; --t-shuffle: #eb6834; --t-combo: #104281;
+  --t-verdict: #256abf; --t-limits: #c2462b;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --r: 10px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1319; --surface: #171c24; --sunk: #1e2530; --fg: #e8ecf2; --muted: #9aa5b5; --line: #2c3442;
+  --accent: #5598e7; --accent-soft: #1b2c44; --accent-fg: #0b1220;
+  --good: #3cc48d; --good-soft: #15302a; --warn: #e3ac2e; --warn-soft: #33290f; --bad: #ec7a5f; --bad-soft: #3a1f19;
+  --t-method: #a3a29c; --t-combo: #7fa9e3; --t-verdict: #5598e7; --t-limits: #ec7a5f; --t-work: #3cb043;
+  color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --bg: #0f1319; --surface: #171c24; --sunk: #1e2530; --fg: #e8ecf2; --muted: #9aa5b5; --line: #2c3442;
+  --accent: #5598e7; --accent-soft: #1b2c44; --accent-fg: #0b1220;
+  --good: #3cc48d; --good-soft: #15302a; --warn: #e3ac2e; --warn-soft: #33290f; --bad: #ec7a5f; --bad-soft: #3a1f19;
+  --t-method: #a3a29c; --t-combo: #7fa9e3; --t-verdict: #5598e7; --t-limits: #ec7a5f; --t-work: #3cb043;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font: 15px/1.55 var(--f-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 48px;
+}
+.wrap { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* header */
+.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
+.brand h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
+.brand p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; max-width: 60ch; }
+.tabs { display: inline-flex; background: var(--sunk); border-radius: 999px; padding: 3px; gap: 2px; }
+.tabs button { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; cursor: pointer; font-weight: 500; font-size: .9rem; color: var(--muted); }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+
+/* filters */
+.filters { display: flex; flex-direction: column; gap: 10px; }
+.chiprow { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 8px; align-items: start; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chiprow .lbl { font: 600 .7rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding-top: 9px; }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 10px; font-size: .82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); flex: none; }
+.chip .n { font: 500 .72rem var(--f-mono); color: var(--muted); }
+.chip[aria-pressed="true"] { border-color: var(--fg); background: var(--fg); color: var(--bg); }
+.chip[aria-pressed="true"] .n { color: inherit; opacity: .7; }
+
+/* scoreboard */
+.score { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: center; }
+.bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--sunk); }
+.bar span { display: block; height: 100%; transition: width .3s ease; }
+.bar .g { background: var(--good); } .bar .w { background: var(--warn); } .bar .b { background: var(--bad); }
+.tally { display: flex; gap: 14px; font: 500 .8rem var(--f-mono); color: var(--muted); flex-wrap: wrap; }
+.tally b { font-weight: 600; }
+.tally .g b { color: var(--good); } .tally .w b { color: var(--warn); } .tally .b b { color: var(--bad); }
+
+/* card */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 1px 0 var(--line), 0 10px 30px -18px rgb(10 30 60 / .35); }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: .8rem; color: var(--muted); }
+.topic { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--fg); }
+.topic .dot { width: 9px; height: 9px; border-radius: 2px; background: var(--c); }
+.lvl { font: 600 .68rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; padding: 4px 7px; border-radius: 4px; }
+.lvl.l1 { background: var(--good-soft); color: var(--good); }
+.lvl.l2 { background: var(--warn-soft); color: var(--warn); }
+.lvl.l3 { background: var(--bad-soft); color: var(--bad); }
+.meta .pos { margin-left: auto; font-family: var(--f-mono); }
+.q { font: 600 1.45rem/1.3 var(--f-display); margin: 0; text-wrap: pretty; }
+.asker { font-size: .85rem; color: var(--muted); margin: -8px 0 0; font-style: italic; }
+
+.think { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.timer { display: inline-flex; align-items: center; gap: 8px; font: 500 .85rem var(--f-mono); color: var(--muted); }
+.timer svg { width: 28px; height: 28px; transform: rotate(-90deg); }
+.timer circle { fill: none; stroke-width: 3; }
+.timer .trk { stroke: var(--sunk); }
+.timer .arc { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke .3s; }
+.timer.done .arc { stroke: var(--bad); }
+.timer.done { color: var(--bad); }
+
+.btn { border: 1px solid var(--line); background: var(--surface); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 500; font-size: .9rem; display: inline-flex; align-items: center; gap: 8px; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+kbd { font: 500 .7rem var(--f-mono); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; opacity: .65; }
+
+.answer { display: flex; flex-direction: column; gap: 14px; border-top: 1px dashed var(--line); padding-top: 16px; }
+.say { font-size: 1.02rem; margin: 0; }
+.say::before { content: "Say this"; display: block; font: 600 .68rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin-bottom: 6px; }
+.facts { background: var(--sunk); border-radius: var(--r); padding: 12px 14px 12px 14px; }
+.facts h3, .trap h3 { font: 600 .68rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+.facts ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.facts li { font-size: .92rem; }
+.num { font-family: var(--f-mono); font-size: .88em; font-weight: 500; white-space: nowrap; }
+.trap { border-left: 3px solid var(--bad); padding: 2px 0 2px 12px; }
+.trap h3 { color: var(--bad); }
+.trap p { margin: 0; font-size: .92rem; }
+.ref { font-size: .8rem; color: var(--muted); margin: 0; }
+.ref code { font-family: var(--f-mono); font-size: .95em; }
+
+.rate { display: flex; flex-wrap: wrap; gap: 8px; }
+.rate .btn { flex: 1 1 140px; justify-content: center; }
+.rate .g { border-color: var(--good); color: var(--good); }
+.rate .w { border-color: var(--warn); color: var(--warn); }
+.rate .b { border-color: var(--bad); color: var(--bad); }
+.rate .g:hover { background: var(--good-soft); } .rate .w:hover { background: var(--warn-soft); } .rate .b:hover { background: var(--bad-soft); }
+.hint { font-size: .78rem; color: var(--muted); margin: 0; }
+
+.empty { text-align: center; padding: 36px 20px; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.empty h2 { font-size: 1.4rem; }
+.empty p { color: var(--muted); margin: 0; max-width: 46ch; }
+
+/* bank */
+.bankbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.search { flex: 1 1 240px; min-width: 0; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 8px 12px; font: inherit; color: var(--fg); }
+.bank { display: flex; flex-direction: column; gap: 22px; }
+.group h2 { font-size: 1.05rem; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.group h2 .dot { width: 10px; height: 10px; border-radius: 2px; background: var(--c); }
+.group h2 .n { font: 500 .78rem var(--f-mono); color: var(--muted); }
+details.item { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 6px; }
+details.item > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; }
+details.item > summary::-webkit-details-marker { display: none; }
+details.item > summary .qt { font-weight: 500; min-width: 0; }
+details.item > summary .st { width: 8px; height: 8px; border-radius: 50%; background: var(--line); align-self: center; }
+details.item > summary .st.g { background: var(--good); } details.item > summary .st.w { background: var(--warn); } details.item > summary .st.b { background: var(--bad); }
+details.item[open] > summary { border-bottom: 1px solid var(--line); }
+details.item .answer { border-top: 0; padding: 14px; }
+
+.foot { font-size: .8rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; }
+.foot .btn { font-size: .8rem; padding: 5px 10px; }
+
+@media (max-width: 560px) {
+  .card { padding: 18px 16px; }
+  .q { font-size: 1.25rem; }
+  .meta .pos { margin-left: 0; }
+  .score { grid-template-columns: 1fr; }
+  .chiprow { grid-template-columns: 1fr; }
+  .chiprow .lbl { padding-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1>Spark Compression Defense Drill</h1>
+      <p>Questions an examiner could ask about our study, with the answer to give, the numbers to back it up, and the claims to avoid. Every number comes from the report.</p>
+    </div>
+    <div class="tabs" role="tablist" aria-label="View">
+      <button role="tab" id="tab-drill" aria-selected="true">Drill</button>
+      <button role="tab" id="tab-bank" aria-selected="false">All questions</button>
+    </div>
+  </header>
+
+  <section class="filters" aria-label="Filters">
+    <div class="chiprow"><span class="lbl">Topic</span><div class="chips" id="topicChips"></div></div>
+    <div class="chiprow"><span class="lbl">Pressure</span><div class="chips" id="levelChips"></div></div>
+  </section>
+
+  <section class="score" aria-label="Progress">
+    <div class="bar" aria-hidden="true"><span class="g" id="barG"></span><span class="w" id="barW"></span><span class="b" id="barB"></span></div>
+    <div class="tally" id="tally"></div>
+  </section>
+
+  <main id="drill"></main>
+
+  <main id="bankView" hidden>
+    <div class="bankbar">
+      <input class="search" id="search" type="search" placeholder="Search questions and answers, e.g. fetch wait, 3.15, gzip" aria-label="Search">
+      <button class="btn" id="expandAll">Expand all</button>
+    </div>
+    <div class="bank" id="bank"></div>
+  </main>
+
+  <footer class="foot">
+    <span>Source: <code>report/report.md</code> and the brief (<code>ProjectUSTH.pdf</code>). Your ratings stay in this browser only.</span>
+    <button class="btn ghost" id="reset">Reset my ratings</button>
+  </footer>
+</div>
+
+<script>
+const TOPICS = {
+  scope:   { name: "Scope & brief",        c: "--t-scope" },
+  infra:   { name: "Infrastructure",       c: "--t-infra" },
+  work:    { name: "Data & workloads",     c: "--t-work" },
+  method:  { name: "Method & statistics",  c: "--t-method" },
+  codec:   { name: "Codecs (E0)",          c: "--t-codec" },
+  store:   { name: "Storage (C1)",         c: "--t-store" },
+  shuffle: { name: "Shuffle (C2)",         c: "--t-shuffle" },
+  combo:   { name: "Combined & size",      c: "--t-combo" },
+  verdict: { name: "Q1–Q7 verdicts",       c: "--t-verdict" },
+  limits:  { name: "Weak spots",           c: "--t-limits" },
+};
+const LEVELS = { 1: "Warm-up", 2: "Probing", 3: "Hostile" };
+
+// n(...) wraps a figure in mono. Answers: say = the one-breath answer; pts = numbers to cite; trap = what not to say.
+const Q = [
+// ---------- scope ----------
+{ id:"s1", t:"scope", l:1, q:"In thirty seconds: what did you study, and what is the headline?",
+  say:"We measured when compression's CPU cost pays off in Spark on HDFS, at two levels: Parquet files on disk and shuffle data on the network. Shuffle compression always helped, by up to 3.15× on our I/O-bound job. Storage compression alone rarely mattered, and the CPU-bound job gained nothing.",
+  pts:["4 codecs (snappy, lz4, gzip, zstd) plus none; configurations C0–C3","3 workloads × 4 sizes (0.5–10 GB) × 3 repetitions = [300 runs], 0 failures","Best result: A1 at 10 GB, gzip storage + zstd shuffle, [4.12×] faster than C0"],
+  trap:"Don't open with storage compression as a win. Its only significant end-to-end gain is A3 with zstd at 10 GB (1.14×).", ref:"§1, §7" },
+{ id:"s2", t:"scope", l:3, q:"The brief asks for a cluster of virtual machines. You used Docker on two physical machines. Why is that acceptable?",
+  asker:"Likely follow-up after your infrastructure slide.",
+  say:"The brief's real requirements are a distributed HDFS, Spark with several workers, monitoring and a reproducible setup, and we meet all four. One pinned container image gives the same reproducibility a VM image would. Two physical hosts also give us a real network between nodes, which VMs on one host would not.",
+  pts:["One multi-arch image (amd64 + arm64) with pinned Hadoop 3.4.3 / Spark 4.0.5 and SHA-512 checksums","The Mac side does run inside a Linux VM (Docker Desktop: 6 CPUs, 10 GB)","5 workers, 2 DataNodes, Prometheus + Grafana on both hosts"],
+  trap:"Don't say containers are \"the same as VMs\". Say what requirement each design choice satisfies.", ref:"§2.2" },
+{ id:"s3", t:"scope", l:1, q:"Why Spark and not Hadoop MapReduce?",
+  say:"One framework covers both compression levels with plain configuration flags: the Parquet codec for storage and spark.io.compression.codec for shuffle, spill and broadcast. The team also wanted to learn Scala and Spark.",
+  pts:["Storage: spark.sql.parquet.compression.codec","Communication: spark.shuffle.compress, spark.shuffle.spill.compress, spark.broadcast.compress, spark.io.compression.codec"],
+  ref:"§5, §10" },
+{ id:"s4", t:"scope", l:2, q:"The brief suggests 1, 5, 10 and 20 GB. Why did you use 0.5 to 10 GB?",
+  say:"It keeps the same 20× range and halves the campaign, about 10 hours instead of about 20. The largest size is already where the cluster's behaviour changes, so we still see the effect of size.",
+  pts:["Sizes 0.5 / 2.5 / 5 / 10 GB of uncompressed Parquet (14.4 M to 288 M rows)","Campaign took ~9.5 h overnight","Between 5 and 10 GB the Mac's disk reads grow [6×] while data doubles"],
+  trap:"Don't claim 20 GB would have shown nothing new. We didn't run it.", ref:"§3, §10" },
+{ id:"s5", t:"scope", l:3, q:"The brief requires monitoring memory usage. Where is memory in your results?",
+  say:"Memory is monitored, in Prometheus and the Grafana dashboard, but it is not a variable between our configurations: every executor has the same fixed 5 GB heap. The per-run records hold CPU, disk, network and shuffle metrics, which are what compression changes.",
+  pts:["Grafana panel \"Host memory used\" from node-exporter on both hosts; cAdvisor per container on the PC","Executors fixed at 4 cores / 5 GB; Mac VM 10 GB","Indirect evidence of memory pressure: Mac disk reads ×6 from 5 to 10 GB (§7.5)"],
+  trap:"Don't cite memory figures. The report contains none.", ref:"§2.4" },
+
+// ---------- infra ----------
+{ id:"i1", t:"infra", l:1, q:"Describe your cluster.",
+  say:"Two machines on a home LAN. The PC runs the NameNode, a DataNode, the Spark master, four workers, the driver and monitoring. The MacBook runs a DataNode and one worker over Wi-Fi. That gives five identical executors with 4 cores and 5 GB each, so 20 cores.",
+  pts:["PC: i5-13500 (6P + 8E cores), 62 GB","Mac: M1 Pro, 16 GB; Docker VM 6 CPUs / 10 GB","HDFS: replication 1, 128 MB blocks","Wi-Fi: Mac→PC [310–349 Mbit/s], PC→Mac [550–670 Mbit/s]"],
+  ref:"§2.1–2.2" },
+{ id:"i2", t:"infra", l:2, q:"Why four workers on the PC instead of one big worker?",
+  say:"Spark standalone can't size executors per worker, so we expressed the bigger machine as more identical workers. Every executor is the same, which keeps tasks comparable. It cut run times by about 30 % with the workload profiles unchanged, and we had fixed the decision rule in advance: keep it only if it was at least 20 % faster.",
+  pts:["Each PC worker container capped at 4 CPUs","Executors: 4 cores, 5 GB heap, × 5 = 20 cores"],
+  ref:"§2.2, §10" },
+{ id:"i3", t:"infra", l:2, q:"Why did you drop the Tailscale overlay network?",
+  say:"Its throughput swung between 38 and 285 Mbit/s while the raw LAN held about 300. That would have added variance to every run that we couldn't explain, so we switched to host networking on the plain LAN.",
+  pts:["Overlay throughput varied ~7× between measurements","All containers use network_mode: host"],
+  ref:"§2.2, §10" },
+{ id:"i4", t:"infra", l:2, q:"Why HDFS replication factor 1? You have no fault tolerance.",
+  say:"With two DataNodes, replication 2 would copy every written block across the Wi-Fi link and double write traffic, which would distort exactly what we measure. Losing fault tolerance is acceptable for a short experiment.",
+  pts:["Executors' output blocks land on the writer's machine","The PC runs ~80 % of tasks, so most output ends up on the PC","91 % of A1's tasks read node-local blocks"],
+  trap:"Don't say replication 1 is good practice. It isn't, outside an experiment.", ref:"§2.2, §9" },
+{ id:"i5", t:"infra", l:2, q:"Why do you trust your network numbers? Why only measure the PC's interface?",
+  say:"Every byte that crosses the LAN goes through the PC's interface, because the PC is one end of every PC–Mac flow. The Mac VM's counters miss flows the PC initiates, so they're unreliable. We also ran iperf3 before each size to check the link.",
+  pts:["Counter: node-exporter on the PC's enp7s0","iperf3, 4 streams, before every size"],
+  ref:"§2.4" },
+{ id:"i6", t:"infra", l:3, q:"What is \"link airtime\", and how can it be above 100 %?",
+  say:"It approximates how busy the half-duplex Wi-Fi link was: Mac→PC rate divided by 280 Mbit/s plus PC→Mac rate divided by 535 Mbit/s. The two capacities came from the earlier characterization runs. The link was slightly faster during the campaign, so values just above 100 % mean saturated.",
+  pts:["A1 at C0: [107 %] at 5 GB, [102 %] at 10 GB","A3: 47–61 %; A2: 13–19 %"],
+  trap:"Don't present it as an exact utilization. It's an approximation.", ref:"§2.4" },
+{ id:"i7", t:"infra", l:1, q:"Is this setup secure?",
+  say:"No, and it doesn't need to be for a private experiment. Spark standalone and HDFS run without authentication on the home LAN. A real deployment would need authentication, for example Kerberos, plus encryption, and must never be exposed beyond a trusted network.",
+  ref:"§9" },
+
+// ---------- workloads ----------
+{ id:"w1", t:"work", l:1, q:"Prove that A1 is I/O-bound.",
+  say:"Its executors are idle more than 90 % of the time while the Wi-Fi link is saturated. It repartitions every row by pickup date, so its shuffle is 4.3 times its input.",
+  pts:["CPU utilization [6–7 %] of 20 cores","Link airtime [102–107 %] at 5 and 10 GB","10 GB: [44.9 GB] shuffle, [23.9 GB] PC↔Mac traffic, 506 s"],
+  ref:"§4" },
+{ id:"w2", t:"work", l:1, q:"Prove that A2 is CPU-bound.",
+  say:"It keeps 65 to 80 % of all 20 cores busy, and the network is almost unused. It's one K-means assignment pass with 1,024 centroids, so every row costs 1,024 distance computations, and it has no shuffle.",
+  pts:["PC [12.9 of 16] cores busy at 10 GB","Network [0.3–0.9 GB], airtime 13–19 %","At 0.5 GB only 22 %: ~10 s of Spark start-up in a 21 s run","k raised from 512 to 1,024 to make it unambiguous"],
+  ref:"§4" },
+{ id:"w3", t:"work", l:2, q:"Why is A3 balanced and not just a smaller A1?",
+  say:"Neither resource saturates: about 41 to 46 % CPU and 47 to 61 % link airtime. It derives speed, fare per mile and tip percentage, then computes five statistics for seven columns per route group. We went through five versions to get there.",
+  pts:["An early version joined aggregates back to trips and saturated the link","The size of the group-by key controls A3's shuffle volume","10 GB C0: 163 s, [4.1 GB] shuffle"],
+  ref:"§4" },
+{ id:"w4", t:"work", l:2, q:"Why is A1's shuffle 4.3 times bigger than its input?",
+  say:"The input is Parquet: columnar, dictionary-encoded and run-length-encoded. The shuffle writes every column of every row in Spark's row format, without any of that encoding, so the same data takes much more space.",
+  pts:["10.5 GB input → 44.9 GB shuffle","Same reason shuffle data compresses [2.7–4.8×] vs Parquet [1.4–1.9×]"],
+  ref:"§4, Q5" },
+{ id:"w5", t:"work", l:3, q:"A2 has no shuffle. So what can you say about shuffle compression on CPU-bound jobs?",
+  say:"Directly, nothing. That's a gap in our design. A2 reduces per-partition sums to the driver, so C2 would only change the tiny broadcast of the centroids. We can extrapolate from E0: lz4 costs about 1.2 CPU seconds per GB, which is small, but on saturated cores it would be pure cost.",
+  pts:["A2 ran C0 and C1 only (5 of 25 app-configurations)","E0 compression CPU: lz4 1.2, snappy 1.1, zstd-3 3.7 s/GB"],
+  trap:"Don't claim shuffle compression \"hurts CPU-bound jobs\". We never measured it.", ref:"§5, Q3" },
+{ id:"w6", t:"work", l:1, q:"Why real taxi data and not a synthetic generator?",
+  say:"Compression results depend on the data. Real trip records mix numeric and text columns with realistic repetition. Synthetic data tends to compress either not at all or unrealistically well.",
+  pts:["NYC TLC yellow taxi, Jul 2016 – Dec 2024: 102 files","After ingest: [525.6 M rows], 18.25 GB uncompressed Parquet, 18 columns"],
+  ref:"§3, §10" },
+{ id:"w7", t:"work", l:2, q:"How do you guarantee every codec saw exactly the same data?",
+  say:"Materialize draws nested, deterministic samples by hashing each row with xxhash64, and writes each sample once per storage codec. So at a given size, every codec stores the same rows.",
+  pts:["File count = max(8, size / 128 MB)","10 GB: 10.50 GB none, 7.39 snappy, 7.36 lz4, 5.83 gzip, 5.59 zstd"],
+  ref:"§3" },
+
+// ---------- method ----------
+{ id:"m1", t:"method", l:1, q:"Walk me through what happens in a single run.",
+  say:"The runner checks that all five workers and the monitoring are healthy and fresh, deletes old output, drops the page cache on both machines, runs spark-submit, waits for the last Prometheus scrape, collects the metrics, and deletes the output.",
+  pts:["Compression flags passed per run with --conf; baseline file never changes","Result: one result.json per run in results/raw/"],
+  ref:"§6" },
+{ id:"m2", t:"method", l:1, q:"Why drop the page cache before every run?",
+  say:"Otherwise a run could read data that the previous run left in memory, and its disk reads would depend on run order instead of on the configuration.",
+  ref:"§6, §10" },
+{ id:"m3", t:"method", l:2, q:"Why randomize the run order? And isn't dataset size confounded with time of night?",
+  say:"Within each size the 75 runs are shuffled with a fixed seed, so slow drift such as Wi-Fi conditions or heat can't line up with one configuration. Sizes do run in order, so size and time are confounded. That's why we measured the link with iperf3 before each size, and it stayed in a narrow band.",
+  pts:["Mac→PC [310–349 Mbit/s] across the whole campaign","Comparisons between configurations are always made within one size"],
+  ref:"§6" },
+{ id:"m4", t:"method", l:3, q:"Three repetitions is very few. Why is that enough?",
+  say:"Variance was low: the median coefficient of variation is 2.5 % over 100 configurations. And our rule is conservative. Where a cell was noisy, like A1's C0 at 10 GB spanning 455 to 507 s, we refused to call the difference significant and reported a trend.",
+  pts:["Median CV [2.5 %]","5 of 300 runs are outliers, all explained","More repetitions would be needed to confirm A1's 10 GB storage-only trend"],
+  trap:"Don't say three runs gives statistical confidence on its own.", ref:"§6, §9" },
+{ id:"m5", t:"method", l:3, q:"Is your significance rule statistically sound?",
+  say:"It's a conservative descriptive rule, not a formal test. With three runs per side, complete separation is the most extreme rank outcome: if there were no real difference, it would happen in 2 of the 20 equally likely orderings, so p = 0.10 two-sided, 0.05 one-sided, equivalent to a Mann–Whitney U of 0. It isn't corrected for many comparisons, so the marginal cases deserve the least trust.",
+  pts:["Rule: min..max ranges over the 3 runs must not overlap","Most cautious case: A3 gzip storage at 10 GB, significant but only 1.02×"],
+  trap:"Don't call it a 95 % confidence test.", ref:"§6" },
+{ id:"m6", t:"method", l:1, q:"Why the median and not the mean?",
+  say:"A few runs were hit by stalls on the Mac executor. The median of three ignores one bad run; the mean would let it shift the result.",
+  ref:"§6, §9" },
+{ id:"m7", t:"method", l:2, q:"Tell us about your outliers. Why not just re-run them?",
+  say:"Five of 300 runs were more than 25 % and 10 s slower than their configuration's median. Each came from one straggler task on the Mac. Re-running only the slow runs would bias the results towards fast runs, so we kept them and used medians.",
+  pts:["2 runs: 60 s HDFS ConnectTimeoutException from the Mac executor to its own DataNode","3 runs: silent stalls of ~36–55 s","Spread over C0, lz4 and gzip, and over three sizes"],
+  ref:"§9, fig9" },
+{ id:"m8", t:"method", l:2, q:"How exactly did you measure CPU consumption and shuffle time?",
+  say:"CPU is the sum of executor task CPU time from the Spark event logs, plus mean busy cores per machine from node-exporter. Shuffle time is the wall time of the shuffle-map stages and the summed fetch-wait time of the reducers, also from the event logs.",
+  pts:["Per-container CPU isn't available on the Mac (cAdvisor can't see Docker Desktop containers)","Compressed sizes from WebHDFS"],
+  ref:"§2.4" },
+
+// ---------- codecs ----------
+{ id:"c1", t:"codec", l:1, q:"Rank the four codecs and explain the tiers.",
+  say:"Three tiers. snappy and lz4 are the fastest with the lowest ratio, about 1.43 on our Parquet. zstd is 2 to 4 times slower to compress but reaches a much higher ratio. gzip is the slowest at every level.",
+  pts:["Compress MB/s (1 PC core): lz4 825, snappy 802, zstd-3 274, gzip-6 [26]","Ratio: snappy 1.43, lz4 1.43, gzip-6 1.81, zstd-3 1.94"],
+  ref:"§7.1" },
+{ id:"c2", t:"codec", l:2, q:"zstd or gzip: why would anyone choose gzip?",
+  say:"On our data, there's no reason. zstd-3 beats gzip-6 on ratio, compresses 10 times faster and decompresses 4 times faster. gzip only makes sense for compatibility with old tools.",
+  pts:["zstd-3 vs gzip-6: ratio 1.94 vs 1.81, compress 274 vs 26 MB/s, decompress 1,156 vs 310 MB/s","gzip-9: same 1.81 ratio as gzip-6 at 4× the cost","gzip storage cost A1 [+62 %] CPU at 10 GB"],
+  ref:"§7.1, Q1" },
+{ id:"c3", t:"codec", l:2, q:"Why does the same codec compress CSV 2.5–5.7× but Parquet only 1.4–2.3×?",
+  say:"Parquet already removes most of the redundancy with dictionary and run-length encoding, so a general-purpose codec has less left to find. CSV text still has all of it.",
+  ref:"§7.1, fig5" },
+{ id:"c4", t:"codec", l:1, q:"Why is there no gzip in C2?",
+  say:"Spark doesn't offer gzip for shuffle data. spark.io.compression.codec supports lz4, lzf, snappy and zstd, so C2 has three variants.",
+  ref:"§5" },
+{ id:"c5", t:"codec", l:2, q:"Why Parquet lz4 and not the newer lz4_raw?",
+  say:"lz4_raw's pure-Java decoder fails on the ARM64 Mac executor with a MalformedInputException. Parquet lz4 uses the Hadoop LZ4 codec, which works on both machines.",
+  ref:"§5" },
+{ id:"c6", t:"codec", l:3, q:"You only used default compression levels. Isn't that a weakness?",
+  say:"It's a limitation we state. The defaults are what most users get: zstd level 3 and gzip level 6 for Parquet, zstd level 1 for the shuffle. E0 measured other levels in isolation, but not inside the cluster.",
+  pts:["E0: zstd-9 ratio 2.26 at 87 MB/s; zstd-1 1.85 at 524 MB/s","gzip-1 1.75 at 80 MB/s; gzip-9 1.81 at 7 MB/s"],
+  ref:"§5, §9" },
+{ id:"c7", t:"codec", l:2, q:"Does the isolated benchmark (E0) predict what happens in the cluster?",
+  say:"It predicts the ratios well: storage ratios on HDFS match E0 within 3 %. What it can't predict is whether the saved bytes were on the critical path, and that's what decides the speed-up.",
+  pts:["HDFS storage ratios: snappy 1.42, lz4 1.43, gzip 1.80, zstd 1.88"],
+  ref:"§7.1, Q1" },
+{ id:"c8", t:"codec", l:2, q:"Your machines are an x86 PC and an ARM Mac. Are their codec speeds comparable?",
+  say:"Mostly. The M1 Pro in the Docker VM is within ±20 % of the PC's performance core on compression, except gzip-1 at −36 %. It's faster at lz4 decompression and 10 to 40 % slower at zstd and gzip decompression.",
+  ref:"§7.1" },
+
+// ---------- storage ----------
+{ id:"st1", t:"store", l:2, q:"Does the saved disk I/O compensate for the CPU cost of storage compression?",
+  say:"Only when reading the input is on the critical path. Below 10 GB it isn't: most tasks read local NVMe blocks, and all four codecs were significantly slower for A1 at 2.5 GB. At 10 GB it starts to pay: A3 with zstd is significantly faster, and A1's read stage is significantly shorter.",
+  pts:["A3 zstd storage at 10 GB: [1.14×], significant","A1 map stage at 10 GB: 81–86 s → 49–59 s with lz4, gzip or zstd","A1 end to end at 10 GB: 1.08–1.17×, a trend only"],
+  ref:"§7.2" },
+{ id:"st2", t:"store", l:3, q:"Your figure shows A1 1.17× faster with gzip storage at 10 GB. Why not call that a win?",
+  asker:"The classic trap. They want to see if you over-claim.",
+  say:"Because it fails our significance rule. A1's C0 runs at 10 GB spread from 455 to 507 s, and every storage-only result falls inside that range. We call it a trend. Two measurements support it: the read-heavy map stage is significantly shorter, and adding gzip to zstd shuffle is significantly faster than zstd alone.",
+  pts:["C0 range [455–507 s]; gzip 434 s median","Map stage 81–86 s → 49–59 s (significant)","C3 gzip+zstd 123 s vs C2 zstd 161 s (significant)"],
+  trap:"Never say \"significant\" for A1's storage-only gain.", ref:"§7.2, Q2" },
+{ id:"st3", t:"store", l:2, q:"Why did storage compression barely change A1's total disk volume?",
+  say:"A1's disk traffic is dominated by its shuffle being written and read back, not by its input. Storage compression shrinks the input but leaves the 45 GB shuffle unchanged.",
+  pts:["10 GB C0: 145 GB disk total, 93 GB of it writes","With codecs: 130–136 GB","Disk throughput ~290 MB/s whatever the codec"],
+  ref:"§7.2" },
+{ id:"st4", t:"store", l:3, q:"Why was storage compression slower for A1 at 2.5 GB? That's an unexpected result.",
+  asker:"The brief says you must be able to explain unexpected results.",
+  say:"At that size reading the input isn't A1's bottleneck: 91 % of tasks read local NVMe, and the shuffle over Wi-Fi is unchanged by storage compression. So decompressing the input, and compressing the output, which C1 also writes with the same codec, is extra work with nothing to recover. What we haven't isolated is why it shows at 2.5 GB but not significantly at 5 GB.",
+  pts:["A1 at 2.5 GB: snappy 0.95×, lz4 0.88×, gzip 0.94×, zstd 0.96×, all significant","C1 applies the codec to reads and writes"],
+  trap:"Don't invent a precise mechanism. Say what is measured and what is not.", ref:"§7.2, Q2" },
+{ id:"st5", t:"store", l:1, q:"How much space does each codec save?",
+  say:"30 % with snappy or lz4, about 44 % with gzip and 47 % with zstd. The ratios are the same at every size.",
+  pts:["10 GB: 10.50 → 7.39 / 7.36 / 5.83 / 5.59 GB","Ratios: 1.42 / 1.43 / 1.80 / 1.88"],
+  ref:"§3, §7.2" },
+
+// ---------- shuffle ----------
+{ id:"sh1", t:"shuffle", l:1, q:"Why does shuffle compression help A1 so much?",
+  say:"A1 is limited by the Wi-Fi link, which stays saturated whatever we do. Compression doesn't make the link faster; it removes 72 to 82 % of the bytes that have to cross it, so reducers wait much less.",
+  pts:["10 GB zstd: [3.15×], PC↔Mac traffic 23.9 → 6.6 GB","Summed fetch wait 7,396 s → 848 s (9× less)","PC-side throughput stays ~40–55 MB/s"],
+  ref:"§7.3" },
+{ id:"sh2", t:"shuffle", l:3, q:"A1 shuffles 44.9 GB but only 23.9 GB crosses the network. Where did the rest go?",
+  say:"Only blocks fetched between the PC and the Mac cross the LAN. Four of the five executors are on the PC, so fetches between them stay inside that machine and never touch the Wi-Fi.",
+  pts:["Network counted on the PC's LAN interface only"],
+  trap:"Don't guess an exact split. We didn't measure intra-PC transfer separately.", ref:"§2.4, §7.3" },
+{ id:"sh3", t:"shuffle", l:2, q:"Why is zstd the best shuffle codec when lz4 is faster?",
+  say:"Because the link, not the CPU, is the bottleneck. One core compresses zstd-1 at about 524 MB/s, far faster than our 40–70 MB/s link, so its extra CPU is hidden by idle cores. Its higher ratio removes more bytes.",
+  pts:["A1 shuffle ratio: zstd 4.8, snappy 3.1, lz4 2.8","CPU cost on A1: zstd +26 %, lz4/snappy +4 %","Ranking zstd > snappy > lz4 holds at all sizes for A1 and A3"],
+  ref:"§7.3, Q1" },
+{ id:"sh4", t:"shuffle", l:3, q:"Was shuffle compression ever counterproductive? When would it be?",
+  say:"Never in our runs: all 3 codecs, both apps, all 4 sizes were significantly faster than C0. It would become counterproductive with a much faster network and busy CPUs. That's an extrapolation from E0, not a measurement.",
+  pts:["24 of 24 C2 cells significantly faster","One core: lz4 ~800 MB/s vs our ~40–70 MB/s link, so break-even needs a far faster network","During A1 the PC had only ~2–3 of 16 cores busy"],
+  trap:"Don't present the 10 GbE scenario as a finding.", ref:"§7.3, Q7" },
+{ id:"sh5", t:"shuffle", l:3, q:"Spark compresses shuffle data by default. Isn't your C0 baseline artificial?",
+  asker:"A sharp examiner may know Spark's defaults.",
+  say:"Yes, deliberately: the brief defines C0 as both levels disabled. Spark's real default is lz4 shuffle and snappy Parquet, which is exactly our C3 snappy+lz4. Against that default, our best configuration is still 1.78× faster for A1 at 10 GB, and zstd shuffle alone beats default lz4 shuffle 1.32×.",
+  pts:["Spark defaults: spark.shuffle.compress = true with lz4; Parquet codec = snappy","A1 10 GB: C3 snappy+lz4 219 s vs C3 gzip+zstd 123 s (ranges 212–229 vs 121–126)","A1 10 GB: C2 lz4 212 s vs C2 zstd 161 s","A3 10 GB: C3 snappy+lz4 126 s vs gzip+zstd 116 s (1.09×)"],
+  trap:"Don't quote 3.15× or 4.12× as the gain over Spark's defaults.", ref:"§5, Appendix A" },
+{ id:"sh6", t:"shuffle", l:2, q:"What is fetch wait, and why did it fall 9×?",
+  say:"It's the time reducer tasks spend blocked waiting for remote shuffle blocks to arrive. With zstd there are 72 to 82 % fewer bytes to pull over the saturated link, so the waiting shrinks.",
+  pts:["A1 10 GB: 7,396 s (C0) → 1,999 lz4, 1,752 snappy, 848 zstd (summed over tasks)","A3 10 GB: 999 s → 215 s with zstd"],
+  ref:"§7.3" },
+
+// ---------- combined & size ----------
+{ id:"cb1", t:"combo", l:2, q:"Does enabling compression at both levels add benefit or just overhead?",
+  say:"Mostly overhead below 10 GB: C3 is within ±4 % of shuffle-only, with one 16 % slow-down. At 10 GB the heavy pair adds up for A1: gzip+zstd is 4.12× against 3.15× for zstd shuffle alone, because storage compression then relieves the Mac's disk while shuffle compression relieves the link.",
+  pts:["C3/C2 A1 10 GB gzip+zstd vs zstd: [0.76], significant","A1 2.5 GB snappy+lz4 vs lz4: 1.16 (slower), significant","Heavy pair costs 1.65–2.0× A1's C0 CPU"],
+  ref:"§7.4, Q6" },
+{ id:"cb2", t:"combo", l:3, q:"Why does storage compression suddenly matter at 10 GB?",
+  say:"From 5 to 10 GB the data doubles but the Mac's disk reads during A1 grow six-fold. That's consistent with the Mac VM's 10 GB of memory no longer holding the working set, so data is re-read from its virtual disk. We infer that from the counters; we didn't measure memory directly.",
+  pts:["Mac disk reads, A1 C0: 4.6 → 28.1 GB","A1 time per GB: 42 → 51 s"],
+  trap:"Say \"inferred\" or \"consistent with\". Don't state the memory explanation as measured.", ref:"§7.5, Q4" },
+{ id:"cb3", t:"combo", l:1, q:"Does the ranking of codecs change as data grows?",
+  say:"No. Compression ratios don't depend on size, and the shuffle ranking, zstd then snappy then lz4, holds for A1 and A3 at all four sizes. Among storage codecs below 10 GB, the differences are within noise, so we don't claim a ranking there.",
+  ref:"§7.5, Q4" },
+{ id:"cb4", t:"combo", l:1, q:"Why are the speed-ups smaller at 0.5 GB?",
+  say:"Each run has about 10 to 15 seconds of Spark start-up and scheduling that compression can't shorten, and at 0.5 GB that's a large share of the run.",
+  pts:["A1 C0: 68 s/GB at 0.5 GB vs 38–51 s/GB above","A1 zstd shuffle: 2.02× at 0.5 GB → 3.15× at 10 GB"],
+  ref:"Q4" },
+{ id:"cb5", t:"combo", l:2, q:"Do storage and shuffle compression interact?",
+  say:"They're independent mechanisms. Storage compression doesn't change the shuffle volume: A1 writes 44.9 GB of shuffle data under C0 and under every C1 codec. So C3's gain is at most the sum of the two, and the storage part is only positive when input I/O is a bottleneck.",
+  ref:"Q6" },
+
+// ---------- verdicts ----------
+{ id:"v1", t:"verdict", l:1, q:"Q1. Which algorithms give the best trade-off between ratio and CPU overhead?",
+  say:"zstd, at both levels. It has the best ratio and the best times, at a CPU cost far below gzip's. gzip is beaten by zstd everywhere. snappy and lz4 are nearly free in CPU but save the least.",
+  pts:["Storage CPU on A1: gzip +62 %, zstd +5 %, snappy +3 %, lz4 +2 %","Shuffle on A1: zstd 3.15× for +26 % CPU"],
+  ref:"Q1" },
+{ id:"v2", t:"verdict", l:1, q:"Q2. Does compression systematically improve I/O-bound applications?",
+  say:"No. Shuffle compression does, at every codec and size. Storage compression doesn't, because it only shrinks the local input reads, not the shuffle over the saturated link. Compression helps when it shrinks the bytes on the bottleneck.",
+  pts:["A1 C2: 1.67× to 3.15×, all significant","A1 C1: significantly slower at 2.5 GB; trend only at 10 GB"],
+  ref:"Q2" },
+{ id:"v3", t:"verdict", l:1, q:"Q3. How does compression affect CPU-bound applications?",
+  say:"No measurable benefit and a small cost. Every A2 configuration is within ±5 % of C0, and the only significant differences are slow-downs.",
+  pts:["4 of 16 cases significantly slower: snappy at 5 and 10 GB, gzip at 5 GB, lz4 at 2.5 GB","Decompression adds 6–39 s CPU vs ~2,020 s of K-means CPU"],
+  ref:"Q3" },
+{ id:"v4", t:"verdict", l:1, q:"Q4. How do the benefits evolve with dataset size?",
+  say:"They grow, for two reasons: fixed start-up costs dilute them at small sizes, and at 10 GB I/O becomes a limit on the Mac too, so storage compression starts to matter. The codec ranking doesn't change.",
+  pts:["A1 C3 gzip+zstd: 2.05× → 4.12×","A3 storage zstd: no effect until 10 GB, then 1.14×"],
+  ref:"Q4" },
+{ id:"v5", t:"verdict", l:1, q:"Q5. Is compression more beneficial for storage or for network?",
+  say:"Network, by a wide margin. Shuffle data is larger, compresses better because it's row format, and crosses the saturated link. Caveat: ours is a slow-network cluster, so the gap would shrink on a fast LAN.",
+  pts:["10 GB best storage vs best shuffle: A1 1.17× (trend) vs 3.15×; A3 1.14× vs 1.37×"],
+  ref:"Q5" },
+{ id:"v6", t:"verdict", l:1, q:"Q6. Can combining storage and network compression degrade performance?",
+  say:"Yes, mildly, when the storage half has nothing to save: up to 16 % slower. When storage I/O is a bottleneck, the effects add up instead.",
+  pts:["A1 2.5 GB snappy+lz4: 1.16× slower than lz4 alone","A1 10 GB gzip+zstd: 0.76 of zstd-alone time"],
+  ref:"Q6" },
+{ id:"v7", t:"verdict", l:1, q:"Q7. When should compression be disabled?",
+  say:"For CPU-bound jobs; for storage on small or medium datasets read locally; for the fast storage pair on top of shuffle compression; and avoid gzip whenever CPU is limited. Shuffle compression was never harmful, so keep it on and prefer zstd on a slow link.",
+  trap:"Don't say shuffle compression should be disabled anywhere based on our data. That's only an extrapolation.", ref:"Q7" },
+
+// ---------- limits ----------
+{ id:"x1", t:"limits", l:2, q:"What would change on a 10 GbE data-centre network?",
+  say:"The size of the shuffle benefit would shrink, maybe to nothing, because our gains come from a slow Wi-Fi link. We didn't measure it. The direction of the other results, like gzip's poor trade-off and CPU-bound jobs gaining nothing, doesn't depend on the network.",
+  ref:"§9, Q5" },
+{ id:"x2", t:"limits", l:2, q:"Your hardware is mixed: x86 with P- and E-cores plus an ARM Mac in a VM. How does that affect validity?",
+  say:"It adds heterogeneity. The OS may schedule PC containers on efficiency cores, and Mac disk counters measure the VM's virtual disk. We compare configurations on the same hardware, so the comparisons hold, but absolute times don't transfer to another cluster.",
+  ref:"§9" },
+{ id:"x3", t:"limits", l:1, q:"If you had another week, what would you do?",
+  say:"More repetitions of A1 at 10 GB to confirm the storage trend; a 20 GB size; a wired link to the Mac; a CPU-bound job that does shuffle; and non-default codec levels inside the cluster.",
+  ref:"§9" },
+{ id:"x4", t:"limits", l:1, q:"What surprised you most?",
+  say:"That storage compression made the I/O-bound job slower at 2.5 GB, and that the cluster changed regime between 5 and 10 GB. Also that gzip-9 gains nothing over gzip-6 on Parquet while costing four times more.",
+  ref:"§7.2, §7.5, §7.1" },
+{ id:"x5", t:"limits", l:1, q:"One recommendation for a Spark user, based only on your data?",
+  say:"Keep shuffle compression on and switch it to zstd if the network is slow. Use zstd, not gzip, if you want smaller files. Don't expect storage compression to speed up a CPU-bound job.",
+  ref:"Q7" },
+];
+
+// ---------- state ----------
+const KEY = "cbdrill.v1";
+let ratings = {};
+try { ratings = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { ratings = {}; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(ratings)); } catch (e) {} };
+
+const sel = { topics: new Set(), levels: new Set() };
+let queue = [], cur = null, revealed = false, round = 0;
+let timerSecs = 60, timerId = null, timerLeft = 0, timerOn = true;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const fmt = (s) => esc(s).replace(/\[([^\]]+)\]/g, '<span class="num">$1</span>');
+
+function pool() {
+  return Q.filter(x => (!sel.topics.size || sel.topics.has(x.t)) && (!sel.levels.size || sel.levels.has(String(x.l))));
+}
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function buildQueue() {
+  // Unrated and missed first, then shaky, then the ones already nailed.
+  const p = pool(), w = { b: 0, undefined: 1, w: 2, g: 3 };
+  queue = shuffle(p.slice()).sort((a, b) => (w[ratings[a.id]] ?? 1) - (w[ratings[b.id]] ?? 1));
+}
+
+// ---------- filters ----------
+function chip(label, color, count, pressed, onClick) {
+  const b = document.createElement("button");
+  b.className = "chip"; b.setAttribute("aria-pressed", pressed ? "true" : "false");
+  if (color) b.style.setProperty("--c", `var(${color})`);
+  b.innerHTML = (color ? '<span class="dot"></span>' : "") + `<span>${esc(label)}</span>` + (count != null ? `<span class="n">${count}</span>` : "");
+  b.onclick = onClick; return b;
+}
+function renderFilters() {
+  const tc = $("#topicChips"), lc = $("#levelChips");
+  tc.querySelectorAll(".chip").forEach(n => n.remove()); lc.querySelectorAll(".chip").forEach(n => n.remove());
+  tc.append(chip("All", null, Q.length, !sel.topics.size, () => { sel.topics.clear(); refresh(true); }));
+  for (const [k, v] of Object.entries(TOPICS)) {
+    const n = Q.filter(x => x.t === k).length;
+    tc.append(chip(v.name, v.c, n, sel.topics.has(k), () => { sel.topics.has(k) ? sel.topics.delete(k) : sel.topics.add(k); refresh(true); }));
+  }
+  lc.append(chip("All", null, null, !sel.levels.size, () => { sel.levels.clear(); refresh(true); }));
+  for (const [k, v] of Object.entries(LEVELS)) {
+    const n = Q.filter(x => String(x.l) === k).length;
+    lc.append(chip(v, null, n, sel.levels.has(k), () => { sel.levels.has(k) ? sel.levels.delete(k) : sel.levels.add(k); refresh(true); }));
+  }
+}
+function renderScore() {
+  const p = pool(), n = p.length || 1;
+  const c = { g: 0, w: 0, b: 0 }; p.forEach(x => { if (ratings[x.id]) c[ratings[x.id]]++; });
+  $("#barG").style.width = (c.g / n * 100) + "%"; $("#barW").style.width = (c.w / n * 100) + "%"; $("#barB").style.width = (c.b / n * 100) + "%";
+  const left = p.length - c.g - c.w - c.b;
+  $("#tally").innerHTML = `<span class="g"><b>${c.g}</b> nailed</span><span class="w"><b>${c.w}</b> shaky</span><span class="b"><b>${c.b}</b> missed</span><span><b>${left}</b> not tried</span>`;
+}
+
+// ---------- answer block ----------
+function answerHTML(x) {
+  let h = `<p class="say">${fmt(x.say)}</p>`;
+  if (x.pts && x.pts.length) h += `<div class="facts"><h3>Numbers to cite</h3><ul>${x.pts.map(p => `<li>${fmt(p)}</li>`).join("")}</ul></div>`;
+  if (x.trap) h += `<div class="trap"><h3>Avoid saying</h3><p>${fmt(x.trap)}</p></div>`;
+  h += `<p class="ref">Report: <code>${esc(x.ref)}</code></p>`;
+  return h;
+}
+
+// ---------- drill ----------
+function stopTimer() { clearInterval(timerId); timerId = null; }
+function startTimer() {
+  stopTimer(); if (!timerOn) return;
+  timerLeft = timerSecs; paintTimer();
+  timerId = setInterval(() => { timerLeft--; paintTimer(); if (timerLeft <= 0) stopTimer(); }, 1000);
+}
+function paintTimer() {
+  const el = $("#timer"); if (!el) return;
+  const C = 2 * Math.PI * 11, frac = Math.max(0, timerLeft) / timerSecs;
+  el.querySelector(".arc").style.strokeDashoffset = String(C * (1 - frac));
+  el.querySelector(".t").textContent = timerLeft > 0 ? `${timerLeft}s to answer aloud` : "Time. Reveal and compare.";
+  el.classList.toggle("done", timerLeft <= 0);
+}
+
+function renderDrill() {
+  const d = $("#drill");
+  if (!queue.length) {
+    const p = pool();
+    d.innerHTML = `<div class="card empty"><h2>${p.length ? "Round complete" : "No questions match"}</h2>
+      <p>${p.length ? "Go again: missed and shaky questions come first." : "Clear a filter to bring questions back."}</p>
+      ${p.length ? '<button class="btn primary" id="again">Start another round</button>' : ""}</div>`;
+    const a = $("#again"); if (a) a.onclick = () => { buildQueue(); next(); };
+    stopTimer(); return;
+  }
+  const x = cur, tp = TOPICS[x.t], total = pool().length, done = total - queue.length;
+  const C = (2 * Math.PI * 11).toFixed(2);
+  d.innerHTML = `<article class="card" aria-live="polite">
+    <div class="meta">
+      <span class="topic" style="--c: var(${tp.c})"><span class="dot"></span>${esc(tp.name)}</span>
+      <span class="lvl l${x.l}">${LEVELS[x.l]}</span>
+      <span class="pos">${done + 1} / ${total}</span>
+    </div>
+    <h2 class="q">${esc(x.q)}</h2>
+    ${x.asker ? `<p class="asker">${esc(x.asker)}</p>` : ""}
+    ${revealed ? `<div class="answer">${answerHTML(x)}</div>
+      <div class="rate" role="group" aria-label="How did you do?">
+        <button class="btn g" data-r="g">Nailed it <kbd>1</kbd></button>
+        <button class="btn w" data-r="w">Shaky <kbd>2</kbd></button>
+        <button class="btn b" data-r="b">Missed <kbd>3</kbd></button>
+      </div>
+      <p class="hint">Missed and shaky questions come back later in this round.</p>`
+    : `<div class="think">
+        <button class="btn primary" id="reveal">Reveal answer <kbd>Space</kbd></button>
+        <span class="timer" id="timer" ${timerOn ? "" : "hidden"}><svg viewBox="0 0 28 28" aria-hidden="true"><circle class="trk" cx="14" cy="14" r="11"/><circle class="arc" cx="14" cy="14" r="11" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><span class="t"></span></span>
+        <button class="btn ghost" id="toggleTimer">${timerOn ? "Turn off timer" : "Turn on 60 s timer"}</button>
+        <button class="btn ghost" id="skip">Skip <kbd>→</kbd></button>
+      </div>`}
+  </article>`;
+  if (revealed) {
+    d.querySelectorAll("[data-r]").forEach(b => b.onclick = () => rate(b.dataset.r));
+  } else {
+    $("#reveal").onclick = reveal; $("#skip").onclick = skip;
+    $("#toggleTimer").onclick = () => { timerOn = !timerOn; renderDrill(); if (timerOn) startTimer(); else stopTimer(); };
+    paintTimer();
+  }
+}
+function next() { cur = queue[0] || null; revealed = false; renderDrill(); if (cur) startTimer(); }
+function reveal() { if (!cur || revealed) return; revealed = true; stopTimer(); renderDrill(); }
+function skip() { if (!cur) return; queue.push(queue.shift()); next(); }
+function rate(r) {
+  if (!cur) return;
+  ratings[cur.id] = r; save();
+  const x = queue.shift();
+  if (r !== "g") queue.splice(Math.min(queue.length, r === "b" ? 3 : 6), 0, x);
+  renderScore(); renderBank(); next();
+}
+
+// ---------- bank ----------
+function renderBank() {
+  const term = $("#search").value.trim().toLowerCase();
+  const p = pool().filter(x => !term || [x.q, x.say, x.trap || "", (x.pts || []).join(" ")].join(" ").toLowerCase().includes(term));
+  const open = new Set([...document.querySelectorAll("details.item[open]")].map(d => d.dataset.id));
+  const g = $("#bank"); g.innerHTML = "";
+  if (!p.length) { g.innerHTML = '<p class="hint">No question matches. Try another word or clear a filter.</p>'; return; }
+  for (const [k, v] of Object.entries(TOPICS)) {
+    const items = p.filter(x => x.t === k); if (!items.length) continue;
+    const sec = document.createElement("section"); sec.className = "group";
+    sec.innerHTML = `<h2 style="--c: var(${v.c})"><span class="dot"></span>${esc(v.name)} <span class="n">${items.length}</span></h2>` +
+      items.map(x => `<details class="item" data-id="${x.id}" ${open.has(x.id) || term ? "open" : ""}><summary>
+        <span class="st ${ratings[x.id] || ""}" title="${{g:"Nailed",w:"Shaky",b:"Missed"}[ratings[x.id]] || "Not tried"}"></span>
+        <span class="qt">${esc(x.q)}</span><span class="lvl l${x.l}">${LEVELS[x.l]}</span></summary>
+        <div class="answer">${answerHTML(x)}</div></details>`).join("");
+    g.append(sec);
+  }
+}
+
+// ---------- wiring ----------
+function refresh(rebuild) { renderFilters(); renderScore(); renderBank(); if (rebuild) { buildQueue(); next(); } }
+function setTab(t) {
+  const drill = t === "drill";
+  $("#tab-drill").setAttribute("aria-selected", drill); $("#tab-bank").setAttribute("aria-selected", !drill);
+  $("#drill").hidden = !drill; $("#bankView").hidden = drill;
+  if (!drill) stopTimer(); else if (cur && !revealed) startTimer();
+  try { history.replaceState(null, "", drill ? location.pathname + location.search : "#bank"); } catch (e) {}
+}
+$("#tab-drill").onclick = () => setTab("drill");
+$("#tab-bank").onclick = () => setTab("bank");
+$("#search").addEventListener("input", renderBank);
+$("#expandAll").onclick = () => {
+  const items = [...document.querySelectorAll("details.item")], anyClosed = items.some(d => !d.open);
+  items.forEach(d => d.open = anyClosed); $("#expandAll").textContent = anyClosed ? "Collapse all" : "Expand all";
+};
+$("#reset").onclick = (e) => {
+  const b = e.currentTarget;
+  if (b.dataset.armed) { ratings = {}; save(); delete b.dataset.armed; b.textContent = "Reset my ratings"; refresh(true); return; }
+  b.dataset.armed = "1"; b.textContent = "Click again to clear all ratings";
+  setTimeout(() => { if (b.dataset.armed) { delete b.dataset.armed; b.textContent = "Reset my ratings"; } }, 4000);
+};
+document.addEventListener("keydown", (e) => {
+  if ($("#drill").hidden || e.target.matches("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === " " && !revealed && cur && !e.target.matches("button")) { e.preventDefault(); reveal(); }
+  else if (e.key === "ArrowRight" && !revealed) skip();
+  else if (revealed && ["1","2","3"].includes(e.key)) rate({ "1":"g", "2":"w", "3":"b" }[e.key]);
+});
+window.addEventListener("hashchange", () => setTab(location.hash === "#bank" ? "bank" : "drill"));
+
+refresh(true);
+if (location.hash === "#bank") setTab("bank");
+</script>

@@ -1,0 +1,576 @@
+<title>Spark Compression Study Walkthrough</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout: a numbered lab notebook. Sticky step index on the left (wide screens), one reading column on the right;
+   every step splits into what we did, what came out, and why. */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --sunk: #e9edf3;
+  --fg: #12161d;
+  --muted: #586273;
+  --line: #d5dbe4;
+  --accent: #256abf;
+  --accent-soft: #dde9f8;
+  --why: #6250d6;
+  --why-soft: #ebe8fb;
+  --good: #1a8a5f;
+  --bad: #c2462b;
+  --c0: #52514e; --c1: #9ec5f4; --c2: #5598e7; --c3: #104281;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1319; --surface: #171c24; --sunk: #1e2530; --fg: #e8ecf2; --muted: #9aa5b5; --line: #2c3442;
+  --accent: #5598e7; --accent-soft: #1b2c44; --why: #a497f0; --why-soft: #241f3d; --good: #3cc48d; --bad: #ec7a5f;
+  --c0: #a3a29c; --c1: #9ec5f4; --c2: #5598e7; --c3: #2f6fc4;
+  color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --bg: #0f1319; --surface: #171c24; --sunk: #1e2530; --fg: #e8ecf2; --muted: #9aa5b5; --line: #2c3442;
+  --accent: #5598e7; --accent-soft: #1b2c44; --why: #a497f0; --why-soft: #241f3d; --good: #3cc48d; --bad: #ec7a5f;
+  --c0: #a3a29c; --c1: #9ec5f4; --c2: #5598e7; --c3: #2f6fc4;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+body {
+  background: var(--bg); color: var(--fg); font: 15.5px/1.6 var(--f-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 64px;
+}
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; line-height: 1.15; }
+p { margin: 0; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num, td.n, th.n { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.num { font-size: .92em; font-weight: 500; white-space: nowrap; }
+
+.layout { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 40px; }
+nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 20px); align-self: start; display: flex; flex-direction: column; gap: 2px; font-size: .85rem; }
+nav.toc .h { font: 600 .68rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 10px; }
+nav.toc a { color: var(--muted); text-decoration: none; padding: 5px 8px; border-radius: 6px; display: grid; grid-template-columns: 22px 1fr; gap: 4px; }
+nav.toc a span:first-child { font-family: var(--f-mono); font-size: .78rem; padding-top: 1px; }
+nav.toc a:hover { background: var(--sunk); color: var(--fg); }
+nav.toc a.on { background: var(--accent-soft); color: var(--fg); }
+main { display: flex; flex-direction: column; gap: 56px; min-width: 0; }
+
+/* hero */
+.hero { display: flex; flex-direction: column; gap: 18px; }
+.eyebrow { font: 600 .72rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .1em; color: var(--accent); }
+.hero h1 { font-size: clamp(1.9rem, 4.2vw, 2.7rem); font-weight: 700; letter-spacing: -0.015em; }
+.hero .thesis { font: 500 1.2rem/1.45 var(--f-body); max-width: 60ch; }
+.hero .thesis b { color: var(--accent); font-weight: 600; }
+.lede { color: var(--muted); max-width: 66ch; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.stats div { background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.stats b { font: 600 1.6rem/1.1 var(--f-mono); letter-spacing: -0.02em; }
+.stats span { font-size: .8rem; color: var(--muted); line-height: 1.35; }
+
+/* steps */
+section.step { display: flex; flex-direction: column; gap: 18px; scroll-margin-top: 20px; }
+.step-head { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; align-items: baseline; border-top: 2px solid var(--fg); padding-top: 12px; }
+.step-head .no { font: 600 .95rem var(--f-mono); color: var(--accent); }
+.step-head h2 { font-size: 1.65rem; font-weight: 700; }
+.step-head p { grid-column: 2; color: var(--muted); max-width: 64ch; }
+.prose { display: flex; flex-direction: column; gap: 12px; max-width: 68ch; }
+h3 { font-size: 1.08rem; font-weight: 600; margin-top: 6px; }
+ul.tight, ol.tight { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+
+.why { background: var(--why-soft); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; max-width: 72ch; }
+.why .lbl { font: 600 .68rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--why); }
+.why p, .why li { font-size: .95rem; }
+
+.decisions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dec { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.dec h3 { margin: 0; font-size: 1rem; }
+.dec .tag { font: 600 .66rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.dec p { font-size: .9rem; }
+.dec .alt { color: var(--muted); font-size: .85rem; }
+
+.tw { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: .86rem; }
+th, td { padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 600; font-size: .76rem; color: var(--muted); background: var(--sunk); }
+td.n, th.n { text-align: right; }
+tr:last-child td { border-bottom: 0; }
+td.hi { font-weight: 600; color: var(--accent); }
+.cap { font-size: .8rem; color: var(--muted); }
+
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+figure .frame { background: #ffffff; border: 1px solid var(--line); border-radius: 10px; padding: 8px; overflow-x: auto; }
+figure img { display: block; width: 100%; height: auto; min-width: 560px; }
+figcaption { font-size: .82rem; color: var(--muted); max-width: 72ch; }
+
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 640px; height: auto; }
+.diagram text { font-family: var(--f-body); fill: var(--fg); }
+.diagram .sm { font-size: 11px; fill: var(--muted); }
+.diagram .mono { font-family: var(--f-mono); }
+
+.findings { display: flex; flex-direction: column; gap: 14px; }
+.finding { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.finding .res { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.finding .res h3 { margin: 0; }
+.finding .res p, .finding .res li { font-size: .92rem; }
+.finding .why { max-width: none; }
+
+/* explorer */
+.explorer { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.ctrls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.seg { display: inline-flex; background: var(--sunk); border-radius: 8px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; color: var(--muted); font: 500 .84rem var(--f-body); padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / .14); }
+.ctrls .l { font: 600 .66rem/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-right: 6px; }
+#chart svg { display: block; width: 100%; height: auto; }
+#chart text { font-family: var(--f-body); fill: var(--fg); font-size: 12px; }
+#chart .ax { fill: var(--muted); font-size: 11px; }
+#chart .val { font-family: var(--f-mono); font-size: 11.5px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .8rem; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+#explain { font-size: .92rem; max-width: 72ch; }
+
+.qa { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.qa div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.qa b { font-family: var(--f-display); font-size: 1rem; }
+.qa p { font-size: .9rem; }
+.qa .a { font-weight: 600; color: var(--accent); }
+
+.foot { color: var(--muted); font-size: .82rem; border-top: 1px solid var(--line); padding-top: 14px; }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  nav.toc { display: none; }
+}
+@media (max-width: 640px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .decisions, .finding, .qa { grid-template-columns: 1fr; }
+  .step-head h2 { font-size: 1.4rem; }
+}
+</style>
+
+<div class="layout">
+  <nav class="toc" aria-label="Steps">
+    <div class="h">Steps</div>
+    <a href="#model"><span>01</span><span>The mental model</span></a>
+    <a href="#cluster"><span>02</span><span>Build the cluster</span></a>
+    <a href="#data"><span>03</span><span>Prepare the data</span></a>
+    <a href="#workloads"><span>04</span><span>Design the workloads</span></a>
+    <a href="#method"><span>05</span><span>Fix the method</span></a>
+    <a href="#e0"><span>06</span><span>Codecs in isolation</span></a>
+    <a href="#campaign"><span>07</span><span>Run the campaign</span></a>
+    <a href="#results"><span>08</span><span>Read the results</span></a>
+    <a href="#answers"><span>09</span><span>Answer Q1–Q7</span></a>
+    <a href="#limits"><span>10</span><span>Know the limits</span></a>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <div class="eyebrow">USTH InfraCloud · Spark 4.0.5 on HDFS 3.4.3</div>
+      <h1>How we tested compression in Spark, and what it taught us</h1>
+      <p class="thesis">Compression trades CPU time for fewer bytes. It pays off <b>only when the bytes it removes were sitting on the bottleneck</b>, and when there is spare CPU to pay for it.</p>
+      <p class="lede">This page walks through the study in the order we did it: the steps, the decisions and why we made them, the numbers that came out, and the intuition that explains each result. All figures come from <code>report/report.md</code> and <code>results/summary/</code>.</p>
+      <div class="stats">
+        <div><b>300</b><span>Spark runs, 0 failures, ~9.5 h</span></div>
+        <div><b>3.15×</b><span>A1 faster with zstd shuffle at 10 GB</span></div>
+        <div><b>4.12×</b><span>A1 with gzip storage + zstd shuffle</span></div>
+        <div><b>±5 %</b><span>A2 (CPU-bound): never significantly faster</span></div>
+      </div>
+    </header>
+
+    <!-- 01 -->
+    <section class="step" id="model">
+      <div class="step-head"><span class="no">01</span><h2>The mental model</h2><p>Before any measurement: where can compression act in a Spark job, and what does it cost?</p></div>
+      <div class="diagram" role="img" aria-label="Data path of a Spark job: HDFS read, map tasks, shuffle write, network transfer, reduce tasks, HDFS write. Storage compression acts on the HDFS read and write; shuffle compression acts on shuffle files and the network transfer.">
+        <svg viewBox="0 0 900 250">
+          <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker></defs>
+          <!-- bands -->
+          <rect x="10" y="20" width="190" height="34" rx="6" fill="var(--c1)" opacity=".35"/>
+          <text x="105" y="42" text-anchor="middle" font-size="12" font-weight="600">Storage codec (C1)</text>
+          <rect x="690" y="20" width="200" height="34" rx="6" fill="var(--c1)" opacity=".35"/>
+          <text x="790" y="42" text-anchor="middle" font-size="12" font-weight="600">Storage codec (C1)</text>
+          <rect x="270" y="20" width="370" height="34" rx="6" fill="var(--c2)" opacity=".35"/>
+          <text x="455" y="42" text-anchor="middle" font-size="12" font-weight="600">Shuffle codec (C2): spark.io.compression.codec</text>
+          <!-- nodes -->
+          <g>
+            <rect x="10" y="90" width="110" height="64" rx="8" fill="var(--sunk)" stroke="var(--line)"/>
+            <text x="65" y="117" text-anchor="middle" font-size="13" font-weight="600">HDFS</text>
+            <text x="65" y="136" text-anchor="middle" class="sm">Parquet input</text>
+            <rect x="160" y="90" width="110" height="64" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+            <text x="215" y="117" text-anchor="middle" font-size="13" font-weight="600">Map tasks</text>
+            <text x="215" y="136" text-anchor="middle" class="sm">decompress, read</text>
+            <rect x="310" y="90" width="110" height="64" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+            <text x="365" y="117" text-anchor="middle" font-size="13" font-weight="600">Shuffle files</text>
+            <text x="365" y="136" text-anchor="middle" class="sm">local disk</text>
+            <rect x="460" y="90" width="130" height="64" rx="8" fill="var(--why-soft)" stroke="var(--why)"/>
+            <text x="525" y="117" text-anchor="middle" font-size="13" font-weight="600">Wi-Fi link</text>
+            <text x="525" y="136" text-anchor="middle" class="sm mono">~40–70 MB/s</text>
+            <rect x="630" y="90" width="110" height="64" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+            <text x="685" y="117" text-anchor="middle" font-size="13" font-weight="600">Reduce tasks</text>
+            <text x="685" y="136" text-anchor="middle" class="sm">fetch, aggregate</text>
+            <rect x="780" y="90" width="110" height="64" rx="8" fill="var(--sunk)" stroke="var(--line)"/>
+            <text x="835" y="117" text-anchor="middle" font-size="13" font-weight="600">HDFS</text>
+            <text x="835" y="136" text-anchor="middle" class="sm">Parquet output</text>
+          </g>
+          <g stroke="var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#ar)">
+            <line x1="120" y1="122" x2="156" y2="122"/><line x1="270" y1="122" x2="306" y2="122"/>
+            <line x1="420" y1="122" x2="456" y2="122"/><line x1="590" y1="122" x2="626" y2="122"/>
+            <line x1="740" y1="122" x2="776" y2="122"/>
+          </g>
+          <!-- where each app hurts -->
+          <text x="10" y="192" font-size="12" font-weight="600">Where each workload spends its time</text>
+          <rect x="460" y="204" width="130" height="10" rx="3" fill="var(--bad)"/><text x="600" y="213" font-size="11.5">A1: the link is saturated</text>
+          <rect x="160" y="224" width="110" height="10" rx="3" fill="var(--c3)"/><rect x="630" y="224" width="110" height="10" rx="3" fill="var(--c3)" opacity=".5"/>
+          <text x="10" y="233" font-size="11.5">A2: CPU in tasks</text>
+          <text x="750" y="233" font-size="11.5">A3: some of both</text>
+        </svg>
+      </div>
+      <div class="prose">
+        <p>A Spark job moves data through three places where bytes cost time: reading the input from HDFS, writing and fetching shuffle data between executors, and writing the output. The brief calls compression of the first and last <b>storage-level</b> and of the middle <b>communication-level</b>.</p>
+        <p>Every codec spends CPU to remove bytes. So a simple model predicts the outcome before we run anything:</p>
+        <ul class="tight">
+          <li>If the job waits on bytes (disk or network) and has idle cores, compression should make it faster.</li>
+          <li>If the job is busy computing, compression only adds work and should make it a little slower.</li>
+          <li>Compressing a stage that isn't the bottleneck should do nothing, or cost a little.</li>
+        </ul>
+        <p>The whole study is a test of that model. To test it we needed workloads with clearly different bottlenecks, which is why the brief asks for an I/O-bound, a CPU-bound and a balanced application.</p>
+      </div>
+    </section>
+
+    <!-- 02 -->
+    <section class="step" id="cluster">
+      <div class="step-head"><span class="no">02</span><h2>Build the cluster</h2><p>Two machines, Docker everywhere, one image, one frozen configuration.</p></div>
+      <div class="tw"><table>
+        <tr><th>Machine</th><th>Hardware</th><th>Runs</th></tr>
+        <tr><td>PC (Linux)</td><td>i5-13500, 20 threads, 62 GB</td><td>NameNode, DataNode, Spark master, 4 workers, driver, Prometheus + Grafana</td></tr>
+        <tr><td>MacBook Pro</td><td>M1 Pro, 16 GB (Docker VM: 6 CPUs, 10 GB)</td><td>DataNode, 1 worker</td></tr>
+        <tr><td>Link</td><td>Home Wi-Fi</td><td>Mac→PC <span class="num">310–349 Mbit/s</span>, PC→Mac <span class="num">550–670 Mbit/s</span></td></tr>
+      </table></div>
+      <div class="decisions">
+        <div class="dec"><span class="tag">Decision</span><h3>Plain LAN, not the Tailscale overlay</h3><p>We started on Tailscale. Its throughput swung between 38 and 285 Mbit/s while the raw LAN held ~300. That variance would have leaked into every run, so all containers use host networking on the plain LAN.</p></div>
+        <div class="dec"><span class="tag">Decision</span><h3>Four identical workers on the PC</h3><p>Spark standalone can't give one worker a bigger executor than another. We expressed the bigger PC as four 4-core / 5 GB workers next to the Mac's one: 20 identical cores. We fixed the rule first (keep it only if ≥ 20 % faster); it was ~30 % faster with unchanged profiles.</p></div>
+        <div class="dec"><span class="tag">Decision</span><h3>HDFS replication 1</h3><p>With only two DataNodes, replication 2 would send every written block over the Wi-Fi and double write traffic, distorting the thing we measure. Fault tolerance doesn't matter for an experiment.</p></div>
+        <div class="dec"><span class="tag">Decision</span><h3>A frozen baseline</h3><p><code>spark-defaults.conf</code> never changes. AQE, broadcast joins, speculation and dynamic allocation are off, and shuffle partitions are fixed at 64. Otherwise Spark would make different plans for different codecs and sizes, and we'd be comparing plans, not codecs.</p></div>
+        <div class="dec"><span class="tag">Problem → fix</span><h3>Parquet lz4_raw crashed on the Mac</h3><p>Its pure-Java decoder throws <code>MalformedInputException</code> on ARM64. We use Parquet <code>lz4</code> (Hadoop LZ4) instead, which works on both machines.</p></div>
+        <div class="dec"><span class="tag">Decision</span><h3>Count network bytes on the PC only</h3><p>Every byte that crosses the LAN passes the PC's interface. The Mac VM's counters miss flows the PC starts, so they are unreliable. Prometheus scrapes node-exporter and cAdvisor every 2 s.</p></div>
+      </div>
+      <div class="why"><span class="lbl">Intuition</span><p>The slow, asymmetric Wi-Fi link is the cluster's scarcest resource. We didn't choose it as a feature, but it shapes the results: any job that pushes many bytes between the PC and the Mac will be limited by it, so compression that shrinks those bytes has a lot to gain here.</p></div>
+    </section>
+
+    <!-- 03 -->
+    <section class="step" id="data">
+      <div class="step-head"><span class="no">03</span><h2>Prepare the data</h2><p>Real taxi trips, cleaned once, sampled deterministically, stored once per codec.</p></div>
+      <ol class="tight prose">
+        <li><b>Download</b> 102 monthly NYC TLC yellow-taxi files, July 2016 to December 2024 (8 GB). From July 2016 the files have zone IDs, which A3 needs.</li>
+        <li><b>Ingest</b> normalizes schemas that drift over the years into 18 typed columns, drops invalid trips and derives duration, pickup hour and date: <span class="num">525.6 M rows, 18.25 GB</span> uncompressed.</li>
+        <li><b>Materialize</b> hashes each row with xxhash64 to draw nested samples of 0.5, 2.5, 5 and 10 GB, then writes each sample once per storage codec.</li>
+      </ol>
+      <div class="tw"><table>
+        <tr><th>Size</th><th class="n">Rows</th><th class="n">none</th><th class="n">snappy</th><th class="n">lz4</th><th class="n">gzip</th><th class="n">zstd</th></tr>
+        <tr><td>0.5 GB</td><td class="n">14.4 M</td><td class="n">523 MB</td><td class="n">372 MB</td><td class="n">370 MB</td><td class="n">293 MB</td><td class="n">279 MB</td></tr>
+        <tr><td>2.5 GB</td><td class="n">72.0 M</td><td class="n">2.62 GB</td><td class="n">1.85 GB</td><td class="n">1.84 GB</td><td class="n">1.46 GB</td><td class="n">1.40 GB</td></tr>
+        <tr><td>5 GB</td><td class="n">144.0 M</td><td class="n">5.25 GB</td><td class="n">3.69 GB</td><td class="n">3.68 GB</td><td class="n">2.91 GB</td><td class="n">2.79 GB</td></tr>
+        <tr><td>10 GB</td><td class="n">288.0 M</td><td class="n">10.50 GB</td><td class="n">7.39 GB</td><td class="n">7.36 GB</td><td class="n">5.83 GB</td><td class="n">5.59 GB</td></tr>
+      </table></div>
+      <div class="why"><span class="lbl">Why this way</span>
+        <ul class="tight">
+          <li><b>Real data</b>, because compressibility is the whole subject. Synthetic data compresses either not at all or unrealistically well.</li>
+          <li><b>Hash sampling</b> makes samples deterministic and nested: the 0.5 GB rows are inside the 2.5 GB sample, and every codec stores exactly the same rows. Any difference between codecs is then the codec.</li>
+          <li><b>0.5–10 GB</b> keeps the brief's 20× range (it suggested 1–20 GB) and halves the campaign to ~10 h. The 10 GB size turned out to be where the cluster changes behaviour (step 08).</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 04 -->
+    <section class="step" id="workloads">
+      <div class="step-head"><span class="no">04</span><h2>Design the workloads</h2><p>Three Scala apps on the same data, each built to stress a different resource, then measured to prove it.</p></div>
+      <div class="tw"><table>
+        <tr><th>App</th><th>What it does</th><th class="n">CPU use, 10 GB</th><th class="n">Link airtime</th><th class="n">Shuffle</th><th class="n">Time</th></tr>
+        <tr><td><b>A1</b> IoBoundEtl</td><td>Repartition every row by pickup date, write back</td><td class="n">6 %</td><td class="n hi">102 %</td><td class="n">44.9 GB</td><td class="n">506 s</td></tr>
+        <tr><td><b>A2</b> CpuBoundKMeans</td><td>One K-means pass, 1,024 centroids, 8 features</td><td class="n hi">80 %</td><td class="n">19 %</td><td class="n">0</td><td class="n">126 s</td></tr>
+        <tr><td><b>A3</b> BalancedRouteStats</td><td>5 statistics of 7 columns per zone pair and part of day</td><td class="n">46 %</td><td class="n">61 %</td><td class="n">4.1 GB</td><td class="n">163 s</td></tr>
+      </table></div>
+      <p class="cap">C0, median of 3 runs. CPU use = executor task CPU time / (wall time × 20 cores). Airtime ≈ Mac→PC rate / 280 Mbit/s + PC→Mac rate / 535 Mbit/s; just above 100 % means saturated.</p>
+      <div class="decisions">
+        <div class="dec"><span class="tag">How we got there</span><h3>A1: make the shuffle carry everything</h3><p>Repartitioning moves every column of every row. Its shuffle is 4.3× its input, because Parquet's encodings are gone once rows are in Spark's shuffle format. Executors sit idle over 90 % of the time waiting for the link.</p></div>
+        <div class="dec"><span class="tag">How we got there</span><h3>A2: raise k until it's unambiguous</h3><p>With k = 512 it was CPU-heavy; k = 1,024 doubled the distance work per row. Partial sums go straight to the driver, so there is no shuffle at all.</p></div>
+        <div class="dec"><span class="tag">How we got there</span><h3>A3: five versions to land in the middle</h3><p>An early version joined aggregates back onto the trips and saturated the Wi-Fi, which made it a second I/O-bound job. We found the size of the group-by key controls the shuffle volume and tuned it until neither CPU nor link saturated.</p></div>
+        <div class="dec"><span class="tag">Caveat</span><h3>Small sizes blur the profile</h3><p>At 0.5 GB, A2 uses only 22 % CPU because ~10 s of fixed Spark start-up dominates a 21 s run. The profiles are clearest from 2.5 GB up.</p></div>
+      </div>
+    </section>
+
+    <!-- 05 -->
+    <section class="step" id="method">
+      <div class="step-head"><span class="no">05</span><h2>Fix the method</h2><p>Five configurations per app, one procedure per run, one rule for "different".</p></div>
+      <div class="tw"><table>
+        <tr><th>Config</th><th>Storage (Parquet)</th><th>Shuffle, spill, broadcast</th><th class="n">Variants</th></tr>
+        <tr><td>C0</td><td>none</td><td>off</td><td class="n">1</td></tr>
+        <tr><td>C1</td><td>snappy, lz4, gzip, zstd</td><td>off</td><td class="n">4</td></tr>
+        <tr><td>C2</td><td>none</td><td>lz4, snappy, zstd (Spark has no gzip here)</td><td class="n">3</td></tr>
+        <tr><td>C3</td><td colspan="2">snappy + lz4 (fast pair), gzip + zstd (heavy pair)</td><td class="n">2</td></tr>
+      </table></div>
+      <p class="cap">A2 has no shuffle, so it runs C0 and C1 only. 25 app-configurations × 4 sizes × 3 repetitions = 300 runs. Codec levels are the defaults: Parquet gzip 6 and zstd 3, shuffle zstd 1.</p>
+      <div class="finding">
+        <div class="res"><h3>Every run, the same six steps</h3>
+          <ol class="tight">
+            <li>Check 5 workers alive and monitoring samples fresh</li>
+            <li>Delete the previous output</li>
+            <li>Drop the OS page cache on both machines</li>
+            <li><code>spark-submit</code> with the codec flags as <code>--conf</code></li>
+            <li>Wait for the last 2 s Prometheus scrape, collect metrics</li>
+            <li>Delete the output</li>
+          </ol>
+        </div>
+        <div class="why"><span class="lbl">Why each part</span>
+          <ul class="tight">
+            <li><b>Drop caches:</b> otherwise a run reads what the previous run left in memory, and disk numbers depend on order.</li>
+            <li><b>Shuffle order within each size</b> (fixed seed): slow drift such as Wi-Fi conditions or heat can't line up with one configuration.</li>
+            <li><b>Codecs only via <code>--conf</code>:</b> two configurations differ in exactly those flags.</li>
+            <li><b>Freshness check:</b> added after a clock jump made Prometheus silently drop samples (step 07).</li>
+          </ul>
+        </div>
+      </div>
+      <div class="why"><span class="lbl">The significance rule, and what it really means</span>
+        <p>Two configurations differ only if the min..max ranges of their 3 runs don't overlap. We report medians, so one stalled run can't move a result.</p>
+        <p>Intuition for its strength: with 3 runs each and no real difference, the six times are in random order, and complete separation happens in 2 of the 20 possible orderings. So it's about a one-sided 5 % test. It's strict enough to stop us over-claiming, which it did once: A1's storage-only gain at 10 GB looked like 1.17× but fails the rule, so we call it a trend.</p>
+      </div>
+    </section>
+
+    <!-- 06 -->
+    <section class="step" id="e0">
+      <div class="step-head"><span class="no">06</span><h2>Codecs in isolation (E0)</h2><p>Before the cluster: how fast and how well does each codec compress our data on one core?</p></div>
+      <p class="prose">A single-threaded JVM benchmark with the same libraries Spark uses (snappy-java, lz4-java, zstd-jni, java.util.zip). It compresses a 134 MB Parquet file and 256 MB of the same rows as CSV, 5 times each after a verified warm-up, on both machines.</p>
+      <div class="tw"><table>
+        <tr><th>PC, Parquet sample</th><th class="n">Ratio</th><th class="n">Compress MB/s</th><th class="n">Decompress MB/s</th><th class="n">Compress CPU s/GB</th></tr>
+        <tr><td>snappy</td><td class="n">1.43</td><td class="n">802</td><td class="n">1,475</td><td class="n">1.1</td></tr>
+        <tr><td>lz4</td><td class="n">1.43</td><td class="n">825</td><td class="n">2,004</td><td class="n">1.2</td></tr>
+        <tr><td>zstd-1 (shuffle default)</td><td class="n">1.85</td><td class="n">524</td><td class="n">1,373</td><td class="n">1.9</td></tr>
+        <tr><td>zstd-3 (Parquet default)</td><td class="n hi">1.94</td><td class="n">274</td><td class="n">1,156</td><td class="n">3.7</td></tr>
+        <tr><td>zstd-9</td><td class="n">2.26</td><td class="n">87</td><td class="n">886</td><td class="n">11.8</td></tr>
+        <tr><td>gzip-6 (Parquet default)</td><td class="n">1.81</td><td class="n">26</td><td class="n">310</td><td class="n">38.5</td></tr>
+        <tr><td>gzip-9</td><td class="n">1.81</td><td class="n">7</td><td class="n">305</td><td class="n">149.1</td></tr>
+      </table></div>
+      <figure><div class="frame"><img src="plots/fig8_e0_speed_vs_ratio.png" alt="E0: compression and decompression speed against ratio for each codec and level"></div>
+        <figcaption>Speed against ratio. Up and right is better. zstd-3 sits above and right of gzip-6.</figcaption></figure>
+      <div class="why"><span class="lbl">What E0 tells us, and what it can't</span>
+        <ul class="tight">
+          <li><b>Three tiers:</b> snappy/lz4 fast and light, zstd much better ratio for moderate CPU, gzip slowest everywhere. zstd-3 beats gzip-6 on ratio, 10× on compression speed and 4× on decompression.</li>
+          <li><b>Parquet is already compressed, in a sense.</b> Dictionary and run-length encoding have removed most redundancy, so the same rows compress 2.5–5.7× as CSV but only 1.4–2.3× as Parquet. This later explains why shuffle data, which is row format, compresses so much better.</li>
+          <li><b>Even zstd is far faster than our link.</b> One core compresses zstd-1 at ~524 MB/s, the Wi-Fi carries ~40–70 MB/s. CPU spent on compression is cheap compared with bytes on the wire.</li>
+          <li>E0 predicts ratios inside the cluster within 3 %. It can't predict whether the saved bytes were on the critical path. Only the cluster runs answer that.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 07 -->
+    <section class="step" id="campaign">
+      <div class="step-head"><span class="no">07</span><h2>Run the campaign</h2><p>300 runs overnight, resumable, with a health check before every run.</p></div>
+      <div class="decisions">
+        <div class="dec"><span class="tag">Problem → fix</span><h3>Metrics silently empty</h3><p>Noise test runs came back with no CPU, disk or network numbers. The PC dual-boots Windows; after a reboot its clock ran ~7 h ahead until NTP fixed it, and Prometheus then rejected every sample as out of bounds. We archived the database and added a freshness check: the runner now refuses to start if samples are stale.</p></div>
+        <div class="dec"><span class="tag">Optimization</span><h3>Make the campaign fit one night</h3><p>We dropped fixed waits that served no purpose, replaced HDFS CLI calls with WebHDFS, and sized the Mac's Docker VM at 6 CPUs / 10 GB so macOS doesn't swap. Sizes run small to large, with an iperf3 link check before each.</p></div>
+      </div>
+      <div class="tw"><table>
+        <tr><th>Outcome</th><th>Value</th></tr>
+        <tr><td>Runs completed</td><td class="num">300 / 300, no retries</td></tr>
+        <tr><td>Duration</td><td class="num">~9.5 h</td></tr>
+        <tr><td>Median coefficient of variation</td><td class="num">2.5 %</td></tr>
+        <tr><td>Outliers (> 25 % and > 10 s over the cell median)</td><td class="num">5 of 300</td></tr>
+      </table></div>
+      <figure><div class="frame"><img src="plots/fig9_stability.png" alt="Run-to-run stability with the five outliers labelled"></div>
+        <figcaption>Every outlier traces to one straggler task on the Mac executor: two hit a 60 s HDFS connect timeout to the Mac's own DataNode, three stalled 36–55 s with no error.</figcaption></figure>
+      <div class="why"><span class="lbl">Why we kept the outliers</span><p>Re-running only the slow runs would bias every cell towards its fast runs. The outliers are spread over C0, lz4 and gzip and over three sizes, so they don't favour one codec. Medians absorb them.</p></div>
+    </section>
+
+    <!-- 08 -->
+    <section class="step" id="results">
+      <div class="step-head"><span class="no">08</span><h2>Read the results</h2><p>Explore every cell, then the five findings and the reasoning behind each.</p></div>
+
+      <div class="explorer" id="explorer">
+        <div class="ctrls">
+          <div><span class="l">App</span><span class="seg" id="segApp"></span></div>
+          <div><span class="l">Size</span><span class="seg" id="segSize"></span></div>
+          <div><span class="l">Metric</span><span class="seg" id="segMetric"></span></div>
+        </div>
+        <div id="chart"></div>
+        <div class="legend">
+          <span><i style="background: var(--c0)"></i>C0 none</span>
+          <span><i style="background: var(--c1)"></i>C1 storage</span>
+          <span><i style="background: var(--c2)"></i>C2 shuffle</span>
+          <span><i style="background: var(--c3)"></i>C3 both</span>
+          <span>Whiskers: min..max of 3 runs · <b style="color: var(--good)">▲</b> significantly faster · <b style="color: var(--bad)">▼</b> significantly slower than C0</span>
+        </div>
+        <p id="explain"></p>
+      </div>
+
+      <div class="findings">
+        <div class="finding">
+          <div class="res"><h3>1 · Shuffle compression always won</h3>
+            <p>All 3 codecs × 2 apps × 4 sizes were significantly faster than C0. A1 at 10 GB: <span class="num">506 → 161 s</span> with zstd (3.15×). PC↔Mac traffic <span class="num">23.9 → 6.6 GB</span>; summed fetch wait <span class="num">7,396 → 848 s</span>. A3: up to 1.37×.</p>
+          </div>
+          <div class="why"><span class="lbl">Why</span><p>The shuffle is where the bytes are (45 GB for A1, 4.3× its input), they compress well (row format: 2.8–4.8×), and they cross the saturated link. The link's throughput stayed at ~40–55 MB/s whatever the codec. Compression didn't make the pipe faster; it put 72–82 % fewer bytes through it. zstd won despite being slower than lz4 because the CPU it costs (+26 %) runs on cores that were idle anyway.</p></div>
+        </div>
+        <div class="finding">
+          <div class="res"><h3>2 · Storage compression alone rarely mattered</h3>
+            <p>It shrinks data 30 % (snappy, lz4) to 47 % (zstd). For A1, all four codecs were significantly <em>slower</em> at 2.5 GB (0.88–0.96×). At 10 GB: A3 with zstd 1.14× (significant); A1 1.08–1.17×, a trend only, inside C0's 455–507 s spread.</p>
+          </div>
+          <div class="why"><span class="lbl">Why</span><p>Storage compression only shrinks the input read, and 91 % of tasks read blocks from their own machine's NVMe disk, which was never the bottleneck. It doesn't touch the shuffle: A1 writes 44.9 GB of shuffle data under every C1 codec. So it adds decompression and output-compression work with nothing to recover. gzip shows the cost most clearly: +62 % executor CPU for A1.</p></div>
+        </div>
+        <div class="finding">
+          <div class="res"><h3>3 · The CPU-bound job gained nothing</h3>
+            <p>Every A2 configuration is within ±5 % of C0. The only significant differences are slow-downs, 4 of 16 cases (snappy at 5 and 10 GB, gzip at 5 GB, lz4 at 2.5 GB).</p>
+          </div>
+          <div class="why"><span class="lbl">Why</span><p>A2 keeps 12.9 of the PC's 16 cores busy and barely uses the network. There is no waiting time for compression to remove. Decompressing 10.5 GB costs 6–39 s of CPU against ~2,020 s of K-means work, so the cost is small, and so is the effect: slightly negative.</p></div>
+        </div>
+        <div class="finding">
+          <div class="res"><h3>4 · Combining both levels: overhead, until 10 GB</h3>
+            <p>Below 10 GB, C3 is within ±4 % of shuffle-only, with one significant 16 % slow-down (A1 snappy+lz4 at 2.5 GB). At 10 GB the heavy pair adds up for A1: gzip+zstd <span class="num">123 s</span> vs zstd shuffle alone <span class="num">161 s</span>, 4.12× vs C0.</p>
+          </div>
+          <div class="why"><span class="lbl">Why</span><p>The two levels are independent: storage codecs don't change shuffle volume. So C3 can only add the storage gain on top, and the storage gain is positive only when input I/O is a bottleneck. At 10 GB it becomes one (finding 5). The effect is clearer in C3 vs C2 than in C1 vs C0 because once the shuffle is compressed, runs are far less noisy (155–163 s vs 455–507 s).</p></div>
+        </div>
+        <div class="finding">
+          <div class="res"><h3>5 · Benefits grow with size; something changes at 10 GB</h3>
+            <p>A1 zstd shuffle: 2.02× at 0.5 GB → 3.15× at 10 GB. From 5 to 10 GB the data doubles but the Mac's disk reads during A1 grow 6× (<span class="num">4.6 → 28.1 GB</span>) and time per GB rises 42 → 51 s. Codec ranking never changes: zstd > snappy > lz4 for shuffle at every size.</p>
+          </div>
+          <div class="why"><span class="lbl">Why</span><p>Small runs carry ~10–15 s of start-up that compression can't shorten, which dilutes the speed-up. At 10 GB, the jump in Mac disk reads is consistent with the Mac VM's 10 GB of memory no longer holding the working set, so data is re-read from its virtual disk. That's an inference from counters, not a direct measurement. In that regime input bytes start to matter, and storage compression starts to help.</p></div>
+        </div>
+      </div>
+
+      <figure><div class="frame"><img src="plots/fig6_time_vs_config_10gb.png" alt="Execution time by configuration at 10 GB, for each application"></div>
+        <figcaption>Execution time by configuration at 10 GB (fig6). The C2 and C3 bars are where A1 and A3 gain; A2's bars are flat.</figcaption></figure>
+      <figure><div class="frame"><img src="plots/fig7_time_vs_workload.png" alt="Best configuration per compression level, normalized to C0, for each workload"></div>
+        <figcaption>Effect by workload type (fig7). The benefit follows how much of the run is spent waiting for bytes that compression removes.</figcaption></figure>
+      <figure><div class="frame"><img src="plots/fig5_ratio_vs_algorithm.png" alt="Compression ratio by algorithm: storage, shuffle and E0 Parquet vs CSV"></div>
+        <figcaption>Compression ratio by algorithm (fig5). Shuffle data compresses about twice as well as Parquet with the same codec.</figcaption></figure>
+    </section>
+
+    <!-- 09 -->
+    <section class="step" id="answers">
+      <div class="step-head"><span class="no">09</span><h2>Answer Q1–Q7</h2><p>The brief's questions, each answered from the measurements above.</p></div>
+      <div class="qa">
+        <div><b>Q1 · Best ratio / CPU trade-off?</b><p class="a">zstd, at both levels.</p><p>Highest ratio (1.88 storage, 4.8 A1 shuffle) and best times, for +5 % CPU on storage and +26 % on shuffle. gzip is beaten by zstd everywhere.</p></div>
+        <div><b>Q2 · Does it always help I/O-bound jobs?</b><p class="a">No. Shuffle compression does; storage compression doesn't.</p><p>It helps only when it shrinks the bytes on the bottleneck resource, here the link.</p></div>
+        <div><b>Q3 · Effect on CPU-bound jobs?</b><p class="a">No benefit, small cost.</p><p>Within ±5 %; the only significant differences are 4–5 % slow-downs.</p></div>
+        <div><b>Q4 · Evolution with size?</b><p class="a">Benefits grow; ranking stays.</p><p>Start-up dilutes small runs; at 10 GB input I/O becomes a limit on the Mac and storage compression starts to count.</p></div>
+        <div><b>Q5 · Storage or network?</b><p class="a">Network, by a wide margin.</p><p>10 GB best: A1 3.15× vs 1.17× (trend); A3 1.37× vs 1.14×. More bytes, more compressible, on the bottleneck.</p></div>
+        <div><b>Q6 · Can combining degrade?</b><p class="a">Yes, mildly, when storage has nothing to save.</p><p>Up to 16 % slower below 10 GB; at 10 GB the heavy pair adds up (4.12×).</p></div>
+        <div><b>Q7 · When to disable it?</b><p class="a">CPU-bound jobs; storage on small, locally read data; fast storage pair on top of shuffle; gzip whenever CPU is tight.</p><p>Shuffle compression was never harmful here. Keep it on, and prefer zstd on a slow link.</p></div>
+        <div><b>Spark's defaults, for context</b><p class="a">Snappy Parquet + lz4 shuffle = our C3 fast pair.</p><p>Against that default, gzip+zstd is still 1.78× faster for A1 at 10 GB (219 → 123 s).</p></div>
+      </div>
+    </section>
+
+    <!-- 10 -->
+    <section class="step" id="limits">
+      <div class="step-head"><span class="no">10</span><h2>Know the limits</h2><p>Where these conclusions stop transferring.</p></div>
+      <div class="decisions">
+        <div class="dec"><h3>A slow, asymmetric Wi-Fi link</h3><p>It is why shuffle compression pays so well. On 10 GbE the shuffle benefit should shrink a lot. We extrapolate from E0 (lz4 ~800 MB/s per core) that the break-even sits far above our ~40–70 MB/s; we didn't measure it.</p></div>
+        <div class="dec"><h3>Mixed hardware</h3><p>x86 with performance and efficiency cores next to an M1 Pro inside a VM. Comparisons between configurations hold; absolute times don't transfer.</p></div>
+        <div class="dec"><h3>Gaps in the design</h3><p>No CPU-bound job with a shuffle, so nothing on shuffle compression under CPU pressure. Default codec levels only inside the cluster. Three repetitions, too few to settle A1's 10 GB storage trend.</p></div>
+        <div class="dec"><h3>Measurement limits</h3><p>Network counted on the PC only; no per-container CPU on the Mac; Mac disk counters see the VM's virtual disk; memory monitored but not analysed.</p></div>
+      </div>
+      <p class="foot">Sources: <code>report/report.md</code>, <code>results/summary/cells.csv</code>, <code>results/plots/</code>. Medians of 3 runs unless stated; "significant" means non-overlapping min..max ranges.</p>
+    </section>
+  </main>
+</div>
+
+<script>
+// [app, config, size_gb, wall_med, wall_min, wall_max, exec_cpu_s_med, pc_net_mb_med, shuffle_write_mb_med] from results/summary/cells.csv
+const D = [["A3","C0",0.5,31.6,29.6,31.8,100,392,344],["A3","C1-gzip",0.5,30.8,30.4,31.5,97,380,344],["A3","C1-lz4",0.5,30.8,30.5,54.0,97,379,344],["A3","C1-snappy",0.5,30.6,30.3,31.0,98,381,344],["A3","C1-zstd",0.5,30.0,30.0,30.8,97,380,344],["A3","C2-lz4",0.5,26.1,25.1,27.0,102,149,133],["A3","C2-snappy",0.5,25.6,25.2,26.6,107,148,132],["A3","C2-zstd",0.5,24.1,24.1,25.6,107,116,102],["A3","C3-gzip+zstd",0.5,25.2,24.0,25.9,110,115,102],["A3","C3-snappy+lz4",0.5,26.3,25.7,26.4,103,150,133],["A2","C0",0.5,20.8,20.7,21.2,93,2,0],["A2","C1-gzip",0.5,20.6,20.2,20.8,93,9,0],["A2","C1-lz4",0.5,20.9,20.8,20.9,91,9,0],["A2","C1-snappy",0.5,21.0,20.6,22.3,91,9,0],["A2","C1-zstd",0.5,20.7,20.6,20.8,92,9,0],["A1","C0",0.5,34.2,33.1,60.8,50,1267,2246],["A1","C1-gzip",0.5,33.9,33.9,87.0,67,1234,2246],["A1","C1-lz4",0.5,34.0,33.7,37.2,50,1230,2246],["A1","C1-snappy",0.5,32.8,32.2,33.1,51,1272,2246],["A1","C1-zstd",0.5,33.1,33.0,33.8,51,1233,2246],["A1","C2-lz4",0.5,20.4,19.5,20.4,53,485,817],["A1","C2-snappy",0.5,19.2,19.0,19.8,51,449,723],["A1","C2-zstd",0.5,16.9,16.9,17.4,63,292,476],["A1","C3-gzip+zstd",0.5,16.7,16.6,17.2,82,292,476],["A1","C3-snappy+lz4",0.5,19.8,19.7,19.8,52,463,817],["A3","C0",2.5,51.0,49.1,53.1,439,780,1059],["A3","C1-gzip",2.5,52.2,51.5,52.6,428,887,1016],["A3","C1-lz4",2.5,53.1,52.5,53.4,415,1081,1016],["A3","C1-snappy",2.5,51.2,50.9,51.2,417,979,1016],["A3","C1-zstd",2.5,51.2,50.9,51.6,420,935,1016],["A3","C2-lz4",2.5,44.0,40.1,45.1,437,280,402],["A3","C2-snappy",2.5,43.3,43.1,44.9,446,298,399],["A3","C2-zstd",2.5,41.0,40.0,42.2,452,209,307],["A3","C3-gzip+zstd",2.5,41.4,39.4,42.3,433,215,295],["A3","C3-snappy+lz4",2.5,42.2,40.9,42.5,432,393,387],["A2","C0",2.5,43.2,42.8,43.9,565,13,0],["A2","C1-gzip",2.5,42.7,42.1,45.2,563,8,0],["A2","C1-lz4",2.5,45.0,44.4,45.8,546,163,0],["A2","C1-snappy",2.5,44.3,43.4,45.5,557,125,0],["A2","C1-zstd",2.5,44.0,42.6,45.7,556,46,0],["A1","C0",2.5,94.2,93.1,97.0,172,4379,11232],["A1","C1-gzip",2.5,100.6,97.4,102.8,255,5195,11232],["A1","C1-lz4",2.5,107.7,101.2,110.7,163,5240,11232],["A1","C1-snappy",2.5,98.8,98.3,106.3,157,4856,11232],["A1","C1-zstd",2.5,97.8,97.3,101.3,173,5168,11232],["A1","C2-lz4",2.5,42.8,42.2,43.0,167,1698,4036],["A1","C2-snappy",2.5,37.6,36.6,37.8,173,1398,3581],["A1","C2-zstd",2.5,31.4,29.7,32.9,213,779,2318],["A1","C3-gzip+zstd",2.5,32.4,30.3,33.2,312,823,2317],["A1","C3-snappy+lz4",2.5,49.7,49.1,49.8,159,2135,4036],["A3","C0",5.0,92.3,86.8,118.2,756,2240,2084],["A3","C1-gzip",5.0,94.1,86.5,94.2,776,2346,1965],["A3","C1-lz4",5.0,93.1,89.1,154.0,743,2059,1965],["A3","C1-snappy",5.0,92.6,88.0,97.6,749,1982,1965],["A3","C1-zstd",5.0,92.7,83.3,94.9,749,2338,1965],["A3","C2-lz4",5.0,74.2,73.5,75.1,767,1012,784],["A3","C2-snappy",5.0,72.8,72.2,74.9,755,986,777],["A3","C2-zstd",5.0,70.4,69.2,71.9,755,818,595],["A3","C3-gzip+zstd",5.0,73.3,72.9,75.3,783,968,563],["A3","C3-snappy+lz4",5.0,75.2,74.0,76.6,758,1178,741],["A2","C0",5.0,78.1,74.5,78.3,1020,346,0],["A2","C1-gzip",5.0,80.8,78.7,84.3,1068,429,0],["A2","C1-lz4",5.0,79.7,76.9,80.2,1043,311,0],["A2","C1-snappy",5.0,82.3,79.8,83.6,1076,511,0],["A2","C1-zstd",5.0,81.5,73.3,81.7,1069,429,0],["A1","C0",5.0,210.4,204.3,215.8,289,11423,22463],["A1","C1-gzip",5.0,213.7,184.7,214.0,476,11758,22463],["A1","C1-lz4",5.0,214.0,212.7,216.0,316,11702,22463],["A1","C1-snappy",5.0,229.2,186.4,230.7,310,12012,22463],["A1","C1-zstd",5.0,212.0,181.4,224.5,309,11439,22463],["A1","C2-lz4",5.0,103.3,102.0,107.9,303,4877,8068],["A1","C2-snappy",5.0,95.3,94.5,96.2,299,4490,7159],["A1","C2-zstd",5.0,77.8,77.7,78.7,361,3152,4633],["A1","C3-gzip+zstd",5.0,78.8,77.2,81.1,580,2927,4633],["A1","C3-snappy+lz4",5.0,103.2,97.1,104.3,307,4596,8068],["A3","C0",10.0,163.1,160.6,164.9,1493,4805,4108],["A3","C1-gzip",10.0,159.5,157.1,159.6,1502,4105,3928],["A3","C1-lz4",10.0,155.4,152.5,162.1,1494,3461,3928],["A3","C1-snappy",10.0,165.6,164.3,176.7,1492,4814,3928],["A3","C1-zstd",10.0,142.9,134.9,154.5,1482,3458,3928],["A3","C2-lz4",10.0,121.3,120.4,122.6,1492,1973,1534],["A3","C2-snappy",10.0,124.3,123.5,133.0,1497,2389,1520],["A3","C2-zstd",10.0,118.8,112.3,120.4,1509,2057,1161],["A3","C3-gzip+zstd",10.0,116.0,114.5,119.4,1519,1466,1112],["A3","C3-snappy+lz4",10.0,126.3,126.1,131.9,1482,2609,1469],["A2","C0",10.0,126.0,124.0,126.1,2024,865,0],["A2","C1-gzip",10.0,128.1,123.6,130.2,2066,553,0],["A2","C1-lz4",10.0,124.6,124.0,128.4,2049,492,0],["A2","C1-snappy",10.0,132.8,129.8,133.5,2018,1063,0],["A2","C1-zstd",10.0,125.0,124.8,129.0,2021,599,0],["A1","C0",10.0,506.4,455.7,506.9,573,23909,44931],["A1","C1-gzip",10.0,434.3,429.9,479.7,926,22994,44931],["A1","C1-lz4",10.0,436.2,435.2,467.7,585,24971,44931],["A1","C1-snappy",10.0,470.7,470.2,536.6,589,25917,44931],["A1","C1-zstd",10.0,453.3,420.1,541.4,600,23539,44931],["A1","C2-lz4",10.0,211.9,211.5,212.1,597,11086,16141],["A1","C2-snappy",10.0,199.2,197.6,222.8,596,9995,14322],["A1","C2-zstd",10.0,160.9,155.2,162.9,724,6636,9270],["A1","C3-gzip+zstd",10.0,122.8,121.3,125.8,1112,4846,9268],["A1","C3-snappy+lz4",10.0,218.9,211.8,228.9,606,9804,16141]];
+const ORDER = ["C0","C1-snappy","C1-lz4","C1-gzip","C1-zstd","C2-lz4","C2-snappy","C2-zstd","C3-snappy+lz4","C3-gzip+zstd"];
+const APPS = { A1: "A1 I/O-bound", A2: "A2 CPU-bound", A3: "A3 balanced" };
+const SIZES = [0.5, 2.5, 5, 10];
+const METRICS = {
+  time: { name: "Execution time", unit: "s", i: 3, f: v => v.toFixed(v < 100 ? 1 : 0) + " s" },
+  cpu:  { name: "Executor CPU", unit: "s", i: 6, f: v => v.toLocaleString("en-US") + " s" },
+  net:  { name: "PC↔Mac traffic", unit: "GB", i: 7, f: v => (v / 1000).toFixed(v < 1000 ? 2 : 1) + " GB" },
+  shuf: { name: "Shuffle written", unit: "GB", i: 8, f: v => (v / 1000).toFixed(v < 1000 ? 2 : 1) + " GB" },
+};
+const st = { app: "A1", size: 10, metric: "time" };
+
+function seg(el, items, key) {
+  el.innerHTML = "";
+  for (const [v, label] of items) {
+    const b = document.createElement("button"); b.textContent = label;
+    b.setAttribute("aria-pressed", String(st[key] === v));
+    b.onclick = () => { st[key] = v; draw(); }; el.append(b);
+  }
+}
+const lvlColor = c => c === "C0" ? "var(--c0)" : `var(--c${c[1]})`;
+
+function draw() {
+  seg(document.getElementById("segApp"), Object.entries(APPS), "app");
+  seg(document.getElementById("segSize"), SIZES.map(s => [s, s + " GB"]), "size");
+  seg(document.getElementById("segMetric"), Object.entries(METRICS).map(([k, m]) => [k, m.name]), "metric");
+  const M = METRICS[st.metric];
+  const rows = ORDER.map(c => D.find(r => r[0] === st.app && r[1] === c && r[2] === st.size)).filter(Boolean);
+  const c0 = rows.find(r => r[1] === "C0");
+  const vals = rows.map(r => st.metric === "time" ? r[5] : r[M.i]);
+  const max = Math.max(...vals, 1) * 1.02;
+  const W = 760, L = 120, R = 150, rowH = 30, top = 8, H = top + rows.length * rowH + 26;
+  const x = v => L + (v / max) * (W - L - R);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${M.name} for ${APPS[st.app]} at ${st.size} GB by configuration">`;
+  // grid
+  const step = niceStep(max);
+  for (let g = 0; g <= max; g += step) {
+    s += `<line x1="${x(g)}" x2="${x(g)}" y1="${top}" y2="${H - 22}" stroke="var(--line)" stroke-width="1"/>`;
+    s += `<text class="ax" x="${x(g)}" y="${H - 6}" text-anchor="middle">${M.unit === "GB" ? (g / 1000).toFixed(step < 1000 ? 1 : 0) : g}</text>`;
+  }
+  s += `<text class="ax" x="${W - R + 6}" y="${H - 6}">${M.unit}</text>`;
+  rows.forEach((r, k) => {
+    const y = top + k * rowH, v = r[M.i];
+    s += `<text x="${L - 10}" y="${y + 19}" text-anchor="end">${r[1]}</text>`;
+    s += `<rect x="${L}" y="${y + 6}" width="${Math.max(1, x(v) - L)}" height="18" rx="3" fill="${lvlColor(r[1])}"/>`;
+    let label = M.f(v), end = x(v);
+    if (st.metric === "time") {
+      s += `<line x1="${x(r[4])}" x2="${x(r[5])}" y1="${y + 15}" y2="${y + 15}" stroke="var(--fg)" stroke-width="1.3"/>`;
+      s += `<line x1="${x(r[4])}" x2="${x(r[4])}" y1="${y + 10}" y2="${y + 20}" stroke="var(--fg)" stroke-width="1.3"/>`;
+      s += `<line x1="${x(r[5])}" x2="${x(r[5])}" y1="${y + 10}" y2="${y + 20}" stroke="var(--fg)" stroke-width="1.3"/>`;
+      end = x(r[5]);
+      if (r[1] !== "C0") {
+        const sp = c0[3] / r[3];
+        const faster = r[5] < c0[4], slower = r[4] > c0[5];
+        label += ` · ${sp.toFixed(2)}×`;
+        if (faster) label += ` <tspan fill="var(--good)">▲</tspan>`;
+        if (slower) label += ` <tspan fill="var(--bad)">▼</tspan>`;
+      }
+    } else if (r[1] !== "C0" && c0[M.i] > 0) {
+      const d = (v / c0[M.i] - 1) * 100;
+      label += ` · ${d > 0 ? "+" : ""}${d.toFixed(0)} %`;
+    }
+    s += `<text class="val" x="${end + 6}" y="${y + 19}">${label}</text>`;
+  });
+  s += `</svg>`;
+  document.getElementById("chart").innerHTML = s;
+  document.getElementById("explain").textContent = explain();
+}
+function niceStep(max) {
+  const raw = max / 5, p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p;
+  return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p;
+}
+function explain() {
+  const { app, size, metric } = st;
+  if (app === "A2" && metric === "shuf") return "A2 has no shuffle: per-partition sums go straight to the driver, so there is nothing for shuffle compression to act on, and only C0 and C1 were run.";
+  if (app === "A2") return "A2 is CPU-bound: 65–80 % of all 20 cores are busy and the link is mostly idle. Storage codecs cut input bytes but there is no waiting to remove, so times stay within ±5 % of C0, and the only significant differences are slow-downs.";
+  if (metric === "shuf") return "Storage codecs (C1) leave shuffle volume unchanged: the shuffle is written in Spark's row format regardless of how the Parquet input was stored. Shuffle codecs cut it by 2.7–4.8×, zstd most.";
+  if (metric === "net") return "Network traffic follows shuffle volume. Shuffle compression removes 72–82 % of the PC↔Mac bytes for A1; storage compression barely changes them.";
+  if (metric === "cpu") return app === "A1" ? "A1's executors are mostly idle, so extra CPU is affordable: lz4 and snappy add ~4 %, zstd shuffle ~26 %, gzip storage up to +62 %, and the heavy C3 pair 1.65–2.0× C0." : "A3's CPU is dominated by its aggregation; codec costs barely register.";
+  if (app === "A1" && size === 10) return "At 10 GB, C0's runs spread 455–507 s, so no storage-only (C1) result is significant: a trend. Shuffle compression is significant for every codec, and gzip+zstd beats zstd alone, because storage I/O on the Mac has become a limit at this size.";
+  if (app === "A1" && size === 2.5) return "At 2.5 GB every storage codec made A1 significantly slower: the input is read from local NVMe and isn't the bottleneck, while the shuffle over the saturated link is untouched. Shuffle compression is 2.2–3.0× faster.";
+  if (app === "A1") return "A1 is limited by the Wi-Fi link. Shuffle codecs remove bytes from the link and are always significantly faster; storage codecs don't touch the shuffle and sit around C0.";
+  if (app === "A3" && size === 10) return "At 10 GB A3 also gains from storage compression: zstd 1.14×, significant. Shuffle compression gives up to 1.37×, and combining both 1.41×.";
+  return "A3 is balanced: the link is ~50 % busy, so shuffle compression gives a moderate 1.2–1.3× and storage compression does little below 10 GB.";
+}
+draw();
+
+// highlight current step in the index
+const links = [...document.querySelectorAll("nav.toc a")];
+const io = new IntersectionObserver(es => {
+  es.forEach(e => { if (e.isIntersecting) links.forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id)); });
+}, { rootMargin: "-30% 0px -60% 0px" });
+document.querySelectorAll("section.step").forEach(s => io.observe(s));
+</script>
